@@ -3,9 +3,9 @@ package com.focusgate.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
+import android.os.CountDownTimer
 import android.graphics.Color
 import android.view.Gravity
-import android.view.ViewGroup
 import android.widget.*
 
 class MainActivity : Activity() {
@@ -13,6 +13,11 @@ class MainActivity : Activity() {
     private lateinit var layout: LinearLayout
     private lateinit var mode: String
     private val selectedApps = linkedSetOf<String>()
+
+    private var timer: CountDownTimer? = null
+    private var timerText: TextView? = null
+    private var timerType = "focus"
+    private var remainingMs = 0L
 
     private val prefs by lazy {
         getSharedPreferences("focus_gate", MODE_PRIVATE)
@@ -25,9 +30,24 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         mode = prefs.getString("mode", "공부 모드") ?: "공부 모드"
+
         loadSelectedApps()
         showSettings()
+
+        // 이전에 실행하던 타이머가 있다면 이어서 진행
+        if (prefs.getBoolean("timer_running", false)) {
+            timerType = prefs.getString("timer_type", "focus") ?: "focus"
+            val endAt = prefs.getLong("timer_end_at", 0L)
+            remainingMs = (endAt - System.currentTimeMillis()).coerceAtLeast(0L)
+
+            if (remainingMs > 0L) {
+                startCountdown()
+            } else {
+                prefs.edit().putBoolean("timer_running", false).apply()
+            }
+        }
     }
 
     private fun loadSelectedApps() {
@@ -93,6 +113,7 @@ class MainActivity : Activity() {
         }
     }
 
+    // 메인 화면
     private fun showSettings() {
         setupLayout()
         addTitle("FOCUS GATE")
@@ -119,6 +140,14 @@ class MainActivity : Activity() {
             showSavedConnections()
         }
 
+        addButton("집중 시간 설정") {
+            showTimeSettings()
+        }
+
+        addButton("타이머 시작") {
+            showTimerScreen()
+        }
+
         addButton("모드 변경") {
             showModeScreen()
         }
@@ -126,7 +155,7 @@ class MainActivity : Activity() {
         setContentView(layout)
     }
 
-    // 검색 기능이 있는 앱 선택창
+    // 앱 검색 및 선택
     private fun showAppPicker(
         title: String,
         apps: List<AppInfo>,
@@ -142,7 +171,7 @@ class MainActivity : Activity() {
 
         val search = EditText(this).apply {
             hint = "앱 이름 검색"
-            setSingleLine(true)
+            singleLine = true
             textSize = 16f
         }
 
@@ -203,9 +232,7 @@ class MainActivity : Activity() {
                     updateList(s?.toString() ?: "")
                 }
 
-                override fun afterTextChanged(
-                    s: android.text.Editable?
-                ) {}
+                override fun afterTextChanged(s: android.text.Editable?) {}
             }
         )
 
@@ -305,7 +332,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // 연결 앱 순서 직접 변경
+    // 연결 앱 순서 변경
     private fun showOrderSettings(blocked: String) {
         val linked = getLinked(blocked)
 
@@ -439,6 +466,7 @@ class MainActivity : Activity() {
             }
 
             val random = prefs.getInt("order_${mode}_$blocked", 0)
+
             message.append(
                 if (random == 1) "실행 방식: 랜덤\n\n"
                 else "실행 방식: 등록 순서\n\n"
@@ -455,6 +483,244 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // 모드별 집중 시간과 휴식 시간
+    private fun focusKey() = "focus_minutes_$mode"
+    private fun breakKey() = "break_minutes_$mode"
+
+    private fun getFocusMinutes(): Int {
+        val default = if (mode == "업무 모드") 90 else 50
+        return prefs.getInt(focusKey(), default)
+    }
+
+    private fun getBreakMinutes(): Int {
+        return prefs.getInt(breakKey(), 10)
+    }
+
+    private fun showTimeSettings() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 10, 24, 10)
+        }
+
+        val focusLabel = TextView(this).apply {
+            text = "집중 시간 (분)"
+            textSize = 16f
+        }
+
+        val focusPicker = NumberPicker(this).apply {
+            minValue = 1
+            maxValue = 240
+            value = getFocusMinutes()
+        }
+
+        val breakLabel = TextView(this).apply {
+            text = "휴식 시간 (분)"
+            textSize = 16f
+        }
+
+        val breakPicker = NumberPicker(this).apply {
+            minValue = 1
+            maxValue = 60
+            value = getBreakMinutes()
+        }
+
+        container.addView(focusLabel)
+        container.addView(focusPicker)
+        container.addView(breakLabel)
+        container.addView(breakPicker)
+
+        AlertDialog.Builder(this)
+            .setTitle("$mode 시간 설정")
+            .setView(container)
+            .setPositiveButton("저장") { _, _ ->
+                prefs.edit()
+                    .putInt(focusKey(), focusPicker.value)
+                    .putInt(breakKey(), breakPicker.value)
+                    .apply()
+
+                Toast.makeText(this, "시간 설정 저장 완료", Toast.LENGTH_SHORT).show()
+                showSettings()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    // 타이머 화면
+    private fun showTimerScreen() {
+        setupLayout()
+        addTitle("FOCUS TIMER")
+
+        val typeName = if (timerType == "focus") "집중 시간" else "휴식 시간"
+
+        layout.addView(TextView(this).apply {
+            text = "$mode · $typeName"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setPadding(0, 10, 0, 20)
+        })
+
+        timerText = TextView(this).apply {
+            textSize = 42f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(45, 55, 90))
+            setPadding(0, 30, 0, 30)
+        }
+
+        layout.addView(timerText)
+
+        updateTimerText()
+
+        addButton("집중 타이머") {
+            changeTimerType("focus")
+        }
+
+        addButton("휴식 타이머") {
+            changeTimerType("break")
+        }
+
+        addButton(
+            if (prefs.getBoolean("timer_running", false)) "일시정지"
+            else "시작"
+        ) {
+            if (prefs.getBoolean("timer_running", false)) {
+                pauseTimer()
+            } else {
+                startTimer()
+            }
+            showTimerScreen()
+        }
+
+        addButton("초기화") {
+            resetTimer()
+            showTimerScreen()
+        }
+
+        addButton("시간 설정") {
+            showTimeSettings()
+        }
+
+        addButton("메인 화면") {
+            showSettings()
+        }
+
+        setContentView(layout)
+    }
+
+    private fun getDurationMs(): Long {
+        val minutes = if (timerType == "focus") {
+            getFocusMinutes()
+        } else {
+            getBreakMinutes()
+        }
+
+        return minutes * 60_000L
+    }
+
+    private fun changeTimerType(type: String) {
+        timer?.cancel()
+        timer = null
+
+        timerType = type
+        remainingMs = getDurationMs()
+
+        prefs.edit()
+            .putString("timer_type", timerType)
+            .putLong("timer_remaining", remainingMs)
+            .putBoolean("timer_running", false)
+            .apply()
+
+        showTimerScreen()
+    }
+
+    private fun startTimer() {
+        if (remainingMs <= 0L) {
+            remainingMs = getDurationMs()
+        }
+
+        if (remainingMs <= 0L) return
+
+        startCountdown()
+        showTimerScreen()
+    }
+
+    private fun startCountdown() {
+        timer?.cancel()
+
+        val endAt = System.currentTimeMillis() + remainingMs
+
+        prefs.edit()
+            .putString("timer_type", timerType)
+            .putLong("timer_end_at", endAt)
+            .putBoolean("timer_running", true)
+            .apply()
+
+        timer = object : CountDownTimer(remainingMs, 1000L) {
+
+            override fun onTick(millisUntilFinished: Long) {
+                remainingMs = millisUntilFinished
+
+                prefs.edit()
+                    .putLong("timer_remaining", remainingMs)
+                    .apply()
+
+                updateTimerText()
+            }
+
+            override fun onFinish() {
+                remainingMs = 0L
+                timer = null
+
+                prefs.edit()
+                    .putLong("timer_remaining", 0L)
+                    .putBoolean("timer_running", false)
+                    .apply()
+
+                updateTimerText()
+
+                Toast.makeText(
+                    this@MainActivity,
+                    if (timerType == "focus") "집중 시간이 끝났어요!" else "휴식 시간이 끝났어요!",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }.start()
+    }
+
+    private fun pauseTimer() {
+        val endAt = prefs.getLong("timer_end_at", 0L)
+
+        remainingMs = (endAt - System.currentTimeMillis()).coerceAtLeast(0L)
+
+        timer?.cancel()
+        timer = null
+
+        prefs.edit()
+            .putLong("timer_remaining", remainingMs)
+            .putBoolean("timer_running", false)
+            .apply()
+    }
+
+    private fun resetTimer() {
+        timer?.cancel()
+        timer = null
+
+        remainingMs = getDurationMs()
+
+        prefs.edit()
+            .putLong("timer_remaining", remainingMs)
+            .putBoolean("timer_running", false)
+            .apply()
+    }
+
+    private fun updateTimerText() {
+        val totalSeconds = (remainingMs / 1000L).coerceAtLeast(0L)
+        val minutes = totalSeconds / 60L
+        val seconds = totalSeconds % 60L
+
+        timerText?.text = String.format("%02d:%02d", minutes, seconds)
+    }
+
+    // 모드 변경
     private fun showModeScreen() {
         setupLayout()
         addTitle("모드 선택")
@@ -483,6 +749,11 @@ class MainActivity : Activity() {
         }
 
         setContentView(layout)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // 타이머는 앱 화면을 벗어나도 저장된 종료 시각을 기준으로 이어짐
     }
 
     @Deprecated("Deprecated in Android")
