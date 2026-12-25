@@ -3,109 +3,159 @@ package com.focusgate.app
 import android.app.Activity
 import android.os.Bundle
 import android.view.Gravity
-import android.graphics.Color
+import android.view.View
 import android.widget.*
+import android.graphics.Color
+import android.content.pm.PackageManager
 
 class MainActivity : Activity() {
 
     private lateinit var layout: LinearLayout
     private lateinit var mode: String
+    private val selectedApps = mutableSetOf<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        showModeScreen()
+
+        mode = getSharedPreferences("focus_gate", MODE_PRIVATE)
+            .getString("mode", "공부 모드") ?: "공부 모드"
+
+        selectedApps.addAll(
+            getSharedPreferences("focus_gate", MODE_PRIVATE)
+                .getStringSet("blocked_$mode", emptySet()) ?: emptySet()
+        )
+
+        showSettings()
     }
 
     private fun setupLayout() {
         layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(28, 28, 28, 28)
+            setPadding(24, 24, 24, 24)
             setBackgroundColor(Color.rgb(245, 247, 255))
         }
     }
 
-    private fun addTitle(text: String) {
+    private fun showSettings() {
+        setupLayout()
+
         layout.addView(TextView(this).apply {
-            this.text = text
+            text = "$mode 설정"
             textSize = 26f
-            gravity = Gravity.CENTER
             setTextColor(Color.rgb(45, 55, 90))
-            setPadding(0, 20, 0, 30)
+            gravity = Gravity.CENTER
         })
+
+        addButton("제한할 앱 선택") {
+            showAppList()
+        }
+
+        addButton("저장된 앱 확인") {
+            Toast.makeText(
+                this,
+                "선택한 앱: ${selectedApps.size}개",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        addButton("저장") {
+            saveApps()
+        }
+
+        setContentView(layout)
+    }
+
+    private fun showAppList() {
+        setupLayout()
+
+        layout.addView(TextView(this).apply {
+            text = "제한할 앱을 선택해 주세요."
+            textSize = 21f
+            setTextColor(Color.BLACK)
+        })
+
+        val scrollView = ScrollView(this)
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        try {
+            val apps = packageManager
+                .getInstalledApplications(PackageManager.GET_META_DATA)
+                .filter {
+                    it.packageName != packageName &&
+                    packageManager.getLaunchIntentForPackage(it.packageName) != null
+                }
+                .sortedBy {
+                    packageManager.getApplicationLabel(it).toString()
+                }
+
+            for (app in apps) {
+                val name = packageManager.getApplicationLabel(app).toString()
+
+                val checkBox = CheckBox(this).apply {
+                    text = name
+                    textSize = 16f
+                    isChecked = selectedApps.contains(app.packageName)
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked) {
+                            selectedApps.add(app.packageName)
+                        } else {
+                            selectedApps.remove(app.packageName)
+                        }
+                    }
+                }
+
+                list.addView(checkBox)
+            }
+
+            if (apps.isEmpty()) {
+                list.addView(TextView(this).apply {
+                    text = "표시할 앱이 없습니다."
+                })
+            }
+
+        } catch (e: Exception) {
+            list.addView(TextView(this).apply {
+                text = "앱 목록을 불러오지 못했습니다."
+            })
+        }
+
+        scrollView.addView(list)
+        layout.addView(
+            scrollView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+
+        addButton("선택 완료") {
+            saveApps()
+            showSettings()
+        }
+
+        setContentView(layout)
+    }
+
+    private fun saveApps() {
+        getSharedPreferences("focus_gate", MODE_PRIVATE)
+            .edit()
+            .putStringSet("blocked_$mode", selectedApps.toSet())
+            .apply()
+
+        Toast.makeText(
+            this,
+            "${selectedApps.size}개 앱 저장 완료!",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun addButton(text: String, action: () -> Unit) {
         layout.addView(Button(this).apply {
             this.text = text
-            textSize = 16f
             setOnClickListener { action() }
         })
-    }
-
-    private fun showModeScreen() {
-        setupLayout()
-        addTitle("FOCUS GATE")
-
-        layout.addView(TextView(this).apply {
-            text = "집중 모드를 선택해 주세요."
-            textSize = 17f
-        })
-
-        val modes = arrayOf("공부 모드", "업무 모드", "자유 모드", "사용자 지정")
-        val spinner = Spinner(this)
-
-        spinner.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            modes
-        )
-
-        layout.addView(spinner)
-
-        addButton("다음으로") {
-            mode = spinner.selectedItem.toString()
-            getSharedPreferences("focus_gate", MODE_PRIVATE)
-                .edit().putString("mode", mode).apply()
-            showSettingsScreen()
-        }
-
-        setContentView(layout)
-    }
-
-    private fun showSettingsScreen() {
-        setupLayout()
-        addTitle("$mode 설정")
-
-        layout.addView(TextView(this).apply {
-            text = "집중할 때 제한할 앱과 연결할 앱을 설정합니다."
-            textSize = 16f
-        })
-
-        addButton("제한할 앱 선택") {
-            Toast.makeText(
-                this,
-                "앱 선택 기능은 다음 단계에서 연결할게요.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-
-        addButton("집중 시간 설정") {
-            Toast.makeText(
-                this,
-                "집중 시간 설정은 다음 단계에서 연결할게요.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-
-        addButton("저장") {
-            Toast.makeText(this, "설정이 저장되었습니다.", Toast.LENGTH_SHORT).show()
-        }
-
-        addButton("이전 화면") {
-            showModeScreen()
-        }
-
-        setContentView(layout)
     }
 }
