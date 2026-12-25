@@ -142,7 +142,7 @@ class MainActivity : Activity() {
 
         val search = EditText(this).apply {
             hint = "앱 이름 검색"
-            singleLine = true
+            setSingleLine(true)
             textSize = 16f
         }
 
