@@ -575,24 +575,7 @@ class MainActivity : Activity() {
         )
 
         showHome()
-    }    private fun finishRest() {
-        timer?.cancel()
-        timer = null
-
-        isRest = false
-        restActive = false
-        isRunning = false
-        remainingTime = focusProgressMs
-
-        saveTimerState()
-
-        sendNotification(
-            "휴식 종료!",
-            "다시 집중할 시간이야."
-        )
-
-        showHome()
-    }
+    }    
 
 
     private fun saveFocusData() {
