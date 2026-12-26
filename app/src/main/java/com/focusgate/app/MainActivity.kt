@@ -128,6 +128,17 @@ class MainActivity : Activity() {
 
         rootLayout.addView(view)
     }
+private fun styleInput(input: EditText) {
+    input.setTextColor(Color.rgb(32, 38, 51))
+    input.setHintTextColor(Color.rgb(133, 139, 150))
+    input.setBackgroundTintList(
+        android.content.res.ColorStateList.valueOf(
+            Color.rgb(170, 179, 194)
+        )
+    )
+    input.setPadding(24, 18, 24, 18)
+}
+
 
     private fun loadSettings() {
         focusMinutes = prefs.getInt("focus_minutes", 25)
