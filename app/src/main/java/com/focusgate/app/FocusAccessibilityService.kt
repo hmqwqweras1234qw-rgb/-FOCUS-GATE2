@@ -69,12 +69,28 @@ class FocusAccessibilityService : AccessibilityService() {
         lastLaunchTime = now
 
         try {
-            startActivity(launchIntent)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+    try {
+    val prefs = getSharedPreferences("FOCUS_GATE", MODE_PRIVATE)
+
+    val alreadyRunning = prefs.getBoolean("timer_running", false)
+
+    if (!alreadyRunning) {
+        val remaining = prefs.getLong("remaining_time", 25 * 60_000L)
+
+        prefs.edit()
+            .putLong(
+                "timer_end_time",
+                System.currentTimeMillis() + remaining
+            )
+            .putBoolean("timer_running", true)
+            .apply()
     }
 
-    override fun onInterrupt() {
+    startActivity(launchIntent)
+} catch (e: Exception) {
+    e.printStackTrace()
+    }
+    
+        override fun onInterrupt() {
     }
 }
