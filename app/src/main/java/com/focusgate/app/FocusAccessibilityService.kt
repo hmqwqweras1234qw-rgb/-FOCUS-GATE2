@@ -1,4 +1,3 @@
-
 package com.focusgate.app
 
 import android.accessibilityservice.AccessibilityService
@@ -23,7 +22,6 @@ class FocusAccessibilityService : AccessibilityService() {
 
         val prefs = getSharedPreferences("FOCUS_GATE", MODE_PRIVATE)
 
-        // 휴식 중에는 제한하지 않음
         if (prefs.getBoolean("rest_active", false)) return
 
         val selectedApps = prefs.getStringSet(
@@ -63,14 +61,24 @@ class FocusAccessibilityService : AccessibilityService() {
             return
         }
 
-        val launchIntent = packageManager
-            .getLaunchIntentForPackage(targetPackage)
-            ?: return
-
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
         lastBlockedPackage = openedPackage
         lastLaunchTime = now
+
+        // 집중 타이머 시작 상태 저장
+        prefs.edit()
+            .putBoolean("timer_running", true)
+            .putBoolean("is_focus", true)
+            .putBoolean("is_rest", false)
+            .apply()
+
+        // FOCUS GATE를 먼저 열어 타이머를 시작하도록 전달
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TASK
+            )
+            putExtra("launch_target", targetPackage)
+        }
 
         try {
             startActivity(launchIntent)
