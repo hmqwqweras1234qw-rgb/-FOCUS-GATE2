@@ -52,21 +52,38 @@ class MainActivity : Activity() {
         loadLinkedApps()
 
         isFocus = prefs.getBoolean("is_focus", true)
-        remainingTime = prefs.getLong(
-            "remaining_time",
-            getDuration()
-        )
 
-        if (remainingTime <= 0L) {
-            remainingTime = getDuration()
-        }
+val timerWasRunning = prefs.getBoolean("timer_running", false)
 
+if (timerWasRunning) {
+    val endTime = prefs.getLong("timer_end_time", 0L)
+    remainingTime = (endTime - System.currentTimeMillis()).coerceAtLeast(0L)
+
+    if (remainingTime > 0L) {
+        isRunning = true
+    } else {
+        isFocus = !isFocus
+        remainingTime = getDuration()
         isRunning = false
-
-        createRootLayout()
-        showHome()
-        saveTimerState()
     }
+} else {
+    remainingTime = prefs.getLong("remaining_time", getDuration())
+
+    if (remainingTime <= 0L) {
+        remainingTime = getDuration()
+    }
+
+    isRunning = false
+}
+
+createRootLayout()
+showHome()
+
+if (isRunning) {
+    startCountdown()
+} else {
+    saveTimerState()
+}
 
     private fun createRootLayout() {
         rootLayout = LinearLayout(this).apply {
@@ -229,7 +246,7 @@ private fun styleInput(input: EditText) {
         addButton(
             if (isRunning) "일시정지" else "시작"
         ) {
-            if (isRunning) {
+            if (isRunning) 
                 pauseCountdown()
             } else {
                 startCountdown()
