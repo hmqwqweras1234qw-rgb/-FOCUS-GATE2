@@ -438,31 +438,43 @@ private var longRestMinutes = 30
         }
     }
 
-    private fun startFocusTick() {
-        if (!isRunning || isRest) return
 
-        timer?.cancel()
+private fun startFocusTick() {
+    if (!isRunning || isRest) return
 
-        timer = object : CountDownTimer(1000L, 1000L) {
-            override fun onTick(millisUntilFinished: Long) {}
+    timer?.cancel()
 
-            override fun onFinish() {
-                if (!isRunning || isRest) return
+    timer = object : CountDownTimer(1000L, 1000L) {
+        override fun onTick(millisUntilFinished: Long) {}
 
-                val now = System.currentTimeMillis()
-                val elapsed = (now - lastTickTime).coerceAtLeast(0L)
+        override fun onFinish() {
+            if (!isRunning || isRest) return
 
-                lastTickTime = now
-                accrueFocusTime(elapsed)
+            val now = System.currentTimeMillis()
+            val elapsed = (now - lastTickTime).coerceAtLeast(0L)
 
-                remainingTime = focusProgressMs
-                updateTimerText()
-                saveTimerState()
+            lastTickTime = now
+            accrueFocusTime(elapsed)
 
-                startFocusTick()
+            // 휴식시간이 적립되면 자동으로 휴식 시작
+            if (shortRestMs >= 60_000L) {
+                sendNotification(
+                    "집중 완료!",
+                    "수고했어! 이제 휴식 시간이야."
+                )
+
+                startRest(false)
+                return
             }
-        }.start()
-    }
+
+            updateTimerText()
+            saveTimerState()
+
+            startFocusTick()
+        }
+    }.start()
+}
+
 
     private fun accrueFocusTime(elapsed: Long) {
         val oldProgress = focusProgressMs
