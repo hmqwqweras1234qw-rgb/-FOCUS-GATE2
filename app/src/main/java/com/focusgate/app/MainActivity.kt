@@ -60,7 +60,7 @@ class MainActivity : Activity() {
         val name: String,
         val packageName: String
     )
-    override fun onCreate(savedInstanceState: Bundle?) {
+        override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         prefs = getSharedPreferences("FOCUS_GATE", MODE_PRIVATE)
@@ -85,11 +85,12 @@ class MainActivity : Activity() {
         createRootLayout()
         showHome()
 
-        ㅣ        if (isRunning) {
+        if (isRunning) {
             isRunning = false
             startTimer()
         }
-
+       
+        }
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -399,7 +400,7 @@ class MainActivity : Activity() {
             .apply()
     }
 
-    private fun saveTimerState() {
+ private fun saveTimerState() {
         prefs.edit()
             .putLong("remaining_time", remainingTime)
             .putBoolean("timer_running", isRunning)
@@ -407,6 +408,7 @@ class MainActivity : Activity() {
             .putBoolean("rest_active", restActive)
             .apply()
     }
+
 
     private fun startTimer() {
         if (isRunning) return
@@ -542,7 +544,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun finishRest() {
+    ㅣ    private fun finishRest() {
         timer?.cancel()
         timer = null
 
@@ -551,12 +553,24 @@ class MainActivity : Activity() {
         isRunning = false
         remainingTime = focusProgressMs
 
-        prefs.edit()
-            .putBoolean("rest_active", false)
-            .putBoolean("is_rest", false)
-            .putBoolean("timer_running", false)
-            .putLong("remaining_time", remainingTime)
-            .apply()
+        saveTimerState()
+
+        sendNotification(
+            "휴식 종료!",
+            "다시 집중할 시간이야."
+        )
+
+        showHome()
+    }    private fun finishRest() {
+        timer?.cancel()
+        timer = null
+
+        isRest = false
+        restActive = false
+        isRunning = false
+        remainingTime = focusProgressMs
+
+        saveTimerState()
 
         sendNotification(
             "휴식 종료!",
@@ -565,7 +579,6 @@ class MainActivity : Activity() {
 
         showHome()
     }
-
 
 
     private fun saveFocusData() {
