@@ -349,35 +349,42 @@ private var longRestMinutes = 30
 
 
     private fun addFocusTime(elapsed: Long) {
-        if (isRest || !isRunning) return
+    if (isRest || !isRunning) return
 
-        while (focusProgressMs >= focusInterval) {
-    focusProgressMs -= focusInterval
+    focusTotalMs += elapsed
+    focusProgressMs += elapsed
 
-    val previousBalance = shortRestMs
-    shortRestMs = (shortRestMs + restEarned)
-        .coerceAtMost(maxShortRest)
+    val focusInterval = focusMinutes * 60 * 1000L
+    val restEarned = breakMinutes * 60 * 1000L
+    val maxShortRest = 30 * 60 * 1000L
 
-            if (shortRestMs > previousBalance) {
-                sendNotification(
-                    "짧은 휴식 적립!",
-                    "휴식 시간이 ${breakMinutes}분 추가되었어."
-                )
-            }
-        }
+    while (focusProgressMs >= focusInterval) {
+        focusProgressMs -= focusInterval
 
-        val fiveHours = 5 * 60 * 60 * 1000L
+        val previousBalance = shortRestMs
+        shortRestMs = (shortRestMs + restEarned)
+            .coerceAtMost(maxShortRest)
 
-        if (!longRestUnlocked && focusTotalMs >= fiveHours) {
-            longRestUnlocked = true
-
+        if (shortRestMs > previousBalance) {
             sendNotification(
-                "장시간 휴식 해금!",
-                "집중 누적 5시간을 달성했어. 장시간 휴식을 사용할 수 있어!"
+                "짧은 휴식 적립!",
+                "휴식 시간이 ${breakMinutes}분 추가되었어."
             )
         }
+    }
 
-        saveFocusProgress()
+    val fiveHours = 5 * 60 * 60 * 1000L
+
+    if (!longRestUnlocked && focusTotalMs >= fiveHours) {
+        longRestUnlocked = true
+
+        sendNotification(
+            "장시간 휴식 해금!",
+            "집중 누적 5시간을 달성했어. 장시간 휴식을 사용할 수 있어!"
+        )
+    }
+
+    saveFocusProgress()
     }
 
    
