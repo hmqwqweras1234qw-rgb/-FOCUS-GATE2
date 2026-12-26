@@ -370,12 +370,12 @@ private fun styleInput(input: EditText) {
             }
             .distinctBy { it.packageName }
 
-        val searchInput = EditText(this).apply {
-            hint = "앱 검색"
-            setSingleLine(true)
-            setTextColor(lightText)
-            setHintTextColor(mutedText)
-        }
+        val  searchInput = EditText(this).apply {
+    hint = "앱 검색"
+    setSingleLine(true)
+}
+
+styleInput(searchInput)
 
         val listView = ListView(this).apply {
             choiceMode = ListView.CHOICE_MODE_MULTIPLE
@@ -513,24 +513,20 @@ private fun styleInput(input: EditText) {
 
     private fun showTimeSettings() {
         val focusInput = EditText(this).apply {
-            hint = "집중 시간(분)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText(focusMinutes.toString())
-        }
+    hint = "집중 시간(분)"
+    inputType = android.text.InputType.TYPE_CLASS_NUMBER
+    setText(focusMinutes.toString())
+}
 
-        val breakInput = EditText(this).apply {
-            hint = "휴식 시간(분)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText(breakMinutes.toString())
-        }
+styleInput(focusInput)
 
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 10, 40, 10)
-            addView(focusInput)
-            addView(breakInput)
-        }
+val breakInput = EditText(this).apply {
+    hint = "휴식 시간(분)"
+    inputType = android.text.InputType.TYPE_CLASS_NUMBER
+    setText(breakMinutes.toString())
+}
 
+styleInput(breakInput)
         AlertDialog.Builder(this)
             .setTitle("시간 설정")
             .setView(container)
@@ -606,7 +602,7 @@ private fun styleInput(input: EditText) {
     private fun createCustomMode() {
         val input = EditText(this).apply {
             hint = "새 모드 이름"
-        }
+        }styleInput(input)
 
         AlertDialog.Builder(this)
             .setTitle("사용자 모드 만들기")
