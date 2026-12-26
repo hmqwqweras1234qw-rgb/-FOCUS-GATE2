@@ -1,3 +1,4 @@
+
 package com.focusgate.app
 
 import android.accessibilityservice.AccessibilityService
@@ -22,14 +23,16 @@ class FocusAccessibilityService : AccessibilityService() {
 
         val prefs = getSharedPreferences("FOCUS_GATE", MODE_PRIVATE)
 
+        // 휴식 중에는 제한 기능을 항상 해제
+        val restActive = prefs.getBoolean("rest_active", false)
+        if (restActive) return
+
         val selectedApps = prefs.getStringSet(
             "selected_apps",
             emptySet()
         ) ?: emptySet()
 
         if (!selectedApps.contains(openedPackage)) return
-
-        val isFocus = prefs.getBoolean("is_focus", true)
 
         val autoLinkMode = prefs.getString(
             "auto_link_mode",
@@ -38,7 +41,7 @@ class FocusAccessibilityService : AccessibilityService() {
 
         val shouldActivate = when (autoLinkMode) {
             "always" -> true
-            "focus" -> isFocus
+            "focus" -> true
             else -> false
         }
 
@@ -69,28 +72,7 @@ class FocusAccessibilityService : AccessibilityService() {
         lastLaunchTime = now
 
         try {
-            val alreadyRunning = prefs.getBoolean(
-                "timer_running",
-                false
-            )
-
-            if (!alreadyRunning) {
-                val remaining = prefs.getLong(
-                    "remaining_time",
-                    25 * 60_000L
-                )
-
-                prefs.edit()
-                    .putLong(
-                        "timer_end_time",
-                        System.currentTimeMillis() + remaining
-                    )
-                    .putBoolean("timer_running", true)
-                    .apply()
-            }
-
             startActivity(launchIntent)
-
         } catch (e: Exception) {
             e.printStackTrace()
         }
