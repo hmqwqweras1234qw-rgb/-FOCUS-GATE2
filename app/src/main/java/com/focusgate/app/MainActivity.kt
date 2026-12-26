@@ -85,10 +85,10 @@ class MainActivity : Activity() {
         createRootLayout()
         showHome()
 
-        if (isRunning) {
+        ㅣ        if (isRunning) {
+            isRunning = false
             startTimer()
         }
-    }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -315,68 +315,23 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun updateTimerText() {
-        val totalSeconds = remainingTime / 1000L
-        val minutes = totalSeconds / 60L
-        val seconds = totalSeconds % 60L
-
-        timerDisplay.text = String.format(
-            "%02d:%02d",
-            minutes,
-            seconds
-        )
-    }
-    
-    private fun startTimer() {
-        if (isRunning) return
-
-        if (isRest && remainingTime <= 0L) {
-            finishRest()
-            return
-        }
-
-        isRunning = true
-        lastTickTime = System.currentTimeMillis()
-        saveTimerState()
-
-        if (isRest) {
-            timer = object : CountDownTimer(
-                remainingTime,
-                1000L
-            ) {
-                override fun onTick(millisUntilFinished: Long) {
-                    remainingTime = millisUntilFinished
-                    updateTimerText()
-                    saveTimerState()
-                }
-
-                override fun onFinish() {
-                    remainingTime = 0L
-                    finishRest()
-                }
-            }.start()
+        private fun updateTimerText() {
+        if (!isRest) {
+            timerDisplay.text = formatTime(focusTotalMs)
         } else {
-            timer = object : CountDownTimer(
-                365L * 24 * 60 * 60 * 1000,
-                1000L
-            ) {
-                override fun onTick(millisUntilFinished: Long) {
-                    val now = System.currentTimeMillis()
-                    val elapsed = (now - lastTickTime).coerceAtLeast(0L)
-                    lastTickTime = now
+            val totalSeconds = remainingTime / 1000L
+            val minutes = totalSeconds / 60L
+            val seconds = totalSeconds % 60L
 
-                    addFocusTime(elapsed)
-                    updateTimerText()
-                    saveTimerState()
-                }
-
-                override fun onFinish() {
-                    isRunning = false
-                    saveTimerState()
-                }
-            }.start()
+            timerDisplay.text = String.format(
+                "%02d:%02d",
+                minutes,
+                seconds
+            )
         }
-    }
+        }
+    
+    ㅣ
 
     private fun addFocusTime(elapsed: Long) {
         if (isRest || !isRunning) return
@@ -417,50 +372,9 @@ class MainActivity : Activity() {
         saveFocusProgress()
     }
 
-    private fun startRest(longRest: Boolean) {
-        if (isRunning) {
-            pauseTimer()
-        }
+   
 
-        if (longRest) {
-            if (!longRestUnlocked) return
-
-            remainingTime = longRestMinutes * 60_000L
-            longRestUnlocked = false
-        } else {
-            if (shortRestMs < 60_000L) return
-
-            remainingTime = shortRestMs
-            shortRestMs = 0L
-        }
-
-        isRest = true
-        restActive = true
-        isRunning = false
-
-        saveFocusProgress()
-        saveTimerState()
-        showHome()
-    }
-
-    private fun finishRest() {
-        timer?.cancel()
-        timer = null
-
-        remainingTime = 0L
-        isRunning = false
-        isRest = false
-        restActive = false
-
-        saveTimerState()
-
-        sendNotification(
-            "휴식 종료!",
-            "다시 집중할 시간이야."
-        )
-
-        showHome()
-    }
+ ㅣ
 
     private fun pauseTimer() {
         if (isRunning && !isRest) {
@@ -652,24 +566,7 @@ class MainActivity : Activity() {
         showHome()
     }
 
-    private fun pauseTimer() {
-        if (!isRest && isRunning) {
-            val now = System.currentTimeMillis()
-            val elapsed = (now - lastTickTime).coerceAtLeast(0L)
 
-            timer?.cancel()
-            timer = null
-
-            accrueFocusTime(elapsed)
-            remainingTime = focusProgressMs
-        } else {
-            timer?.cancel()
-            timer = null
-        }
-
-        isRunning = false
-        saveTimerState()
-    }
 
     private fun saveFocusData() {
         prefs.edit()
@@ -680,15 +577,7 @@ class MainActivity : Activity() {
             .apply()
     }
 
-    private fun saveTimerState() {
-        prefs.edit()
-            .putLong("remaining_time", remainingTime)
-            .putBoolean("timer_running", isRunning)
-            .putBoolean("is_focus", !isRest)
-            .putBoolean("is_rest", isRest)
-            .putBoolean("rest_active", restActive)
-            .apply()
-    }
+
 
     private fun loadSettings() {
         focusMinutes = prefs.getInt("focus_minutes", 25)
