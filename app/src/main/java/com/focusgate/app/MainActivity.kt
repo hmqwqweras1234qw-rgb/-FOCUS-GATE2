@@ -711,35 +711,58 @@ private var longRestMinutes = 30
         }
     }
 
-    private fun showTimeSettings() {
-        val longInput = EditText(this).apply {
-            hint = "장시간 휴식 시간(분)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText(longRestMinutes.toString())
-        }
 
-        styleInput(longInput)
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(30, 20, 30, 0)
-            addView(longInput)
-        }
-
-
-        AlertDialog.Builder(this)
-            .setTitle("시간 설정")
-            .setView(container)
-            .setPositiveButton("저장") { _, _ ->
-                longRestMinutes = longInput.text.toString()
-                    .toIntOrNull()?.coerceAtLeast(1) ?: 30
-
-                saveSettings()
-                showSettings()
-            }
-            .setNegativeButton("취소", null)
-            .show()
+private fun showTimeSettings() {
+    val focusInput = EditText(this).apply {
+        hint = "집중시간 (분)"
+        inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        setText(focusMinutes.toString())
     }
+
+    val breakInput = EditText(this).apply {
+        hint = "짧은 휴식시간 (분)"
+        inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        setText(breakMinutes.toString())
+    }
+
+    val longInput = EditText(this).apply {
+        hint = "장시간 휴식시간 (분)"
+        inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        setText(longRestMinutes.toString())
+    }
+
+    styleInput(focusInput)
+    styleInput(breakInput)
+    styleInput(longInput)
+
+    val container = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(30, 20, 30, 0)
+        addView(focusInput)
+        addView(breakInput)
+        addView(longInput)
+    }
+
+    AlertDialog.Builder(this)
+        .setTitle("집중·휴식 시간 설정")
+        .setView(container)
+        .setPositiveButton("저장") { _, _ ->
+            focusMinutes = focusInput.text.toString()
+                .toIntOrNull()?.coerceIn(1, 300) ?: 10
+
+            breakMinutes = breakInput.text.toString()
+                .toIntOrNull()?.coerceIn(1, 120) ?: 3
+
+            longRestMinutes = longInput.text.toString()
+                .toIntOrNull()?.coerceIn(1, 300) ?: 30
+
+            saveSettings()
+            showSettings()
+        }
+        .setNegativeButton("취소", null)
+        .show()
+}
+
 
     private fun showAutoLinkModeSettings() {
         val options = arrayOf(
