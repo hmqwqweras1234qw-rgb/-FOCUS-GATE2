@@ -171,8 +171,31 @@ class MainActivity : Activity() {
         addButton("모드 변경") {
             showModeScreen()
         }
-    }
+private fun showAutoLinkModeSettings() {
+    val options = arrayOf(
+        "항상 작동",
+        "집중 모드에서만 작동",
+        "사용 안 함"
+    )
 
+    val values = arrayOf("always", "focus", "off")
+    val current = prefs.getString("auto_link_mode", "always")
+    val selected = values.indexOf(current).coerceAtLeast(0)
+
+    AlertDialog.Builder(this)
+        .setTitle("자동 연결 작동 방식")
+        .setSingleChoiceItems(options, selected) { dialog, which ->
+            prefs.edit()
+                .putString("auto_link_mode", values[which])
+                .apply()
+
+            dialog.dismiss()
+        }
+        .setNegativeButton("취소", null)
+        .show()
+}
+
+    }m
     private fun showAppPicker() {
         val apps = packageManager.getInstalledApplications(0)
             .filter {
