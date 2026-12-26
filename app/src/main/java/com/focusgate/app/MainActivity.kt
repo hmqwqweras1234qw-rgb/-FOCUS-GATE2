@@ -42,8 +42,10 @@ class MainActivity : Activity() {
         mode = prefs.getString("mode", "공부 모드") ?: "공부 모드"
 
         loadSelectedApps()
+        loadLinkedApps()
 
         timerType = prefs.getString("timer_type", "focus") ?: "focus"
+
         remainingMs = prefs.getLong(
             "timer_remaining",
             getDurationMs()
@@ -119,8 +121,7 @@ class MainActivity : Activity() {
         } else {
             prefs.getLong("break_duration_$mode", 5L) * 60 * 1000
         }
-    }
-        private fun showSettings() {
+    }    private fun showSettings() {
         createLayout()
         addTitle("FOCUS GATE")
 
@@ -199,7 +200,7 @@ class MainActivity : Activity() {
         }
 
         val listView = ListView(this)
-        val visibleIndices = apps.indices.toMutableList()
+        val visibleIndices = mutableListOf<Int>()
 
         fun refreshList(query: String) {
             visibleIndices.clear()
@@ -221,16 +222,24 @@ class MainActivity : Activity() {
                     parent: android.view.ViewGroup
                 ): View {
                     val index = getItem(position)!!
-                    val view = super.getView(position, convertView, parent) as CheckedTextView
+                    val view = super.getView(
+                        position,
+                        convertView,
+                        parent
+                    ) as CheckedTextView
+
                     view.text = appNames[index]
                     view.isChecked = checked[index]
                     return view
                 }
             }
+
+            visibleIndices.forEachIndexed { position, index ->
+                listView.setItemChecked(position, checked[index])
+            }
         }
 
         listView.choiceMode = ListView.CHOICE_MODE_MULTIPLE
-
         refreshList("")
 
         searchBox.addTextChangedListener(object : TextWatcher {
@@ -255,8 +264,7 @@ class MainActivity : Activity() {
 
         listView.setOnItemClickListener { _, _, position, _ ->
             val index = visibleIndices[position]
-            checked[index] = !checked[index]
-            listView.setItemChecked(position, checked[index])
+            checked[index] = listView.isItemChecked(position)
         }
 
         val container = LinearLayout(this).apply {
@@ -284,13 +292,12 @@ class MainActivity : Activity() {
                 }
 
                 saveSelectedApps()
+                loadLinkedApps()
                 showSettings()
             }
             .setNegativeButton("취소", null)
             .show()
-    }
-
-    private fun showLinkedAppSettings() {
+    }    private fun showLinkedAppSettings() {
         if (selectedApps.isEmpty()) {
             AlertDialog.Builder(this)
                 .setMessage("먼저 제한할 앱을 선택해 줘.")
@@ -343,11 +350,94 @@ class MainActivity : Activity() {
             current.contains(packages[index])
         }
 
+        val searchBox = EditText(this).apply {
+            hint = "연결할 앱 검색"
+            setPadding(25, 20, 25, 20)
+        }
+
+        val listView = ListView(this)
+        val visibleIndices = mutableListOf<Int>()
+
+        fun refreshList(query: String) {
+            visibleIndices.clear()
+
+            apps.indices.forEach { index ->
+                if (names[index].contains(query, ignoreCase = true)) {
+                    visibleIndices.add(index)
+                }
+            }
+
+            listView.adapter = object : ArrayAdapter<Int>(
+                this,
+                android.R.layout.simple_list_item_multiple_choice,
+                visibleIndices
+            ) {
+                override fun getView(
+                    position: Int,
+                    convertView: View?,
+                    parent: android.view.ViewGroup
+                ): View {
+                    val index = getItem(position)!!
+                    val view = super.getView(
+                        position,
+                        convertView,
+                        parent
+                    ) as CheckedTextView
+
+                    view.text = names[index]
+                    view.isChecked = checked[index]
+                    return view
+                }
+            }
+
+            visibleIndices.forEachIndexed { position, index ->
+                listView.setItemChecked(position, checked[index])
+            }
+        }
+
+        listView.choiceMode = ListView.CHOICE_MODE_MULTIPLE
+        refreshList("")
+
+        searchBox.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(
+                s: CharSequence?,
+                start: Int,
+                count: Int,
+                after: Int
+            ) {}
+
+            override fun onTextChanged(
+                s: CharSequence?,
+                start: Int,
+                before: Int,
+                count: Int
+            ) {
+                refreshList(s?.toString() ?: "")
+            }
+
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        listView.setOnItemClickListener { _, _, position, _ ->
+            val index = visibleIndices[position]
+            checked[index] = listView.isItemChecked(position)
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(searchBox)
+            addView(
+                listView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    650
+                )
+            )
+        }
+
         AlertDialog.Builder(this)
             .setTitle("연결 앱 선택")
-            .setMultiChoiceItems(names.toTypedArray(), checked) { _, which, isChecked ->
-                checked[which] = isChecked
-            }
+            .setView(container)
             .setPositiveButton("저장") { _, _ ->
                 val result = mutableListOf<String>()
 
@@ -376,9 +466,33 @@ class MainActivity : Activity() {
         }
 
         editor.apply()
-    }    private fun showLinkedOrderSettings() {
+    }
+
+    private fun loadLinkedApps() {
+        linkedApps.clear()
+
+        selectedApps.forEach { target ->
+            val saved = prefs.getString(
+                "linked_${mode}_$target",
+                ""
+            ) ?: ""
+
+            if (saved.isNotBlank()) {
+                linkedApps[target] = saved
+                    .split("|")
+                    .filter { it.isNotBlank() }
+                    .toMutableList()
+            }
+        }
+    }
+
+    private fun showLinkedOrderSettings() {
         if (selectedApps.isEmpty()) {
-            Toast.makeText(this, "먼저 제한할 앱을 선택해 줘.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                this,
+                "먼저 제한할 앱을 선택해 줘.",
+                Toast.LENGTH_SHORT
+            ).show()
             return
         }
 
@@ -403,15 +517,19 @@ class MainActivity : Activity() {
     }
 
     private fun showOrderForApp(targetPackage: String) {
-        val linked = linkedApps[targetPackage] ?: mutableListOf()
+        val order = (linkedApps[targetPackage] ?: mutableListOf()).toMutableList()
 
-        if (linked.isEmpty()) {
-            Toast.makeText(this, "먼저 연결 앱을 설정해 줘.", Toast.LENGTH_SHORT).show()
+        if (order.isEmpty()) {
+            Toast.makeText(
+                this,
+                "먼저 연결 앱을 설정해 줘.",
+                Toast.LENGTH_SHORT
+            ).show()
             return
         }
 
-        val names = linked.map { packageName ->
-            try {
+        fun appName(packageName: String): String {
+            return try {
                 val info = packageManager.getApplicationInfo(packageName, 0)
                 packageManager.getApplicationLabel(info).toString()
             } catch (e: Exception) {
@@ -419,24 +537,32 @@ class MainActivity : Activity() {
             }
         }
 
-        val order = linked.toMutableList()
+        val names = order.map { appName(it) }
 
         AlertDialog.Builder(this)
             .setTitle("실행 순서")
             .setItems(names.toTypedArray()) { _, which ->
-                if (which < order.lastIndex) {
-                    val item = order.removeAt(which)
-                    order.add(which + 1, item)
-                    linkedApps[targetPackage] = order
-                    saveLinkedApps()
-                    showOrderForApp(targetPackage)
-                } else {
-                    Toast.makeText(
-                        this,
-                        "마지막 앱은 아래로 이동할 수 없어.",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+                val options = arrayOf("위로 이동", "아래로 이동")
+
+                AlertDialog.Builder(this)
+                    .setTitle(names[which])
+                    .setItems(options) { _, action ->
+                        when (action) {
+                            0 -> if (which > 0) {
+                                val item = order.removeAt(which)
+                                order.add(which - 1, item)
+                            }
+                            1 -> if (which < order.lastIndex) {
+                                val item = order.removeAt(which)
+                                order.add(which + 1, item)
+                            }
+                        }
+
+                        linkedApps[targetPackage] = order
+                        saveLinkedApps()
+                        showOrderForApp(targetPackage)
+                    }
+                    .show()
             }
             .setPositiveButton("완료") { _, _ ->
                 linkedApps[targetPackage] = order
@@ -487,9 +613,7 @@ class MainActivity : Activity() {
             )
             .setPositiveButton("확인", null)
             .show()
-    }
-
-    private fun showDurationSettings(type: String) {
+    }    private fun showDurationSettings(type: String) {
         val key = if (type == "focus") {
             "focus_duration_$mode"
         } else {
@@ -521,9 +645,17 @@ class MainActivity : Activity() {
                         remainingMs = getDurationMs()
                     }
 
-                    Toast.makeText(this, "저장했어.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this,
+                        "저장했어.",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 } else {
-                    Toast.makeText(this, "1분 이상 입력해 줘.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this,
+                        "1분 이상 입력해 줘.",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
 
                 showSettings()
@@ -557,7 +689,9 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("취소", null)
             .show()
-    }    private fun showTimerScreen() {
+    }
+
+    private fun showTimerScreen() {
         createLayout()
         addTitle(if (timerType == "focus") "집중 시간" else "휴식 시간")
 
@@ -785,24 +919,6 @@ class MainActivity : Activity() {
         loadLinkedApps()
 
         showSettings()
-    }
-
-    private fun loadLinkedApps() {
-        linkedApps.clear()
-
-        selectedApps.forEach { target ->
-            val saved = prefs.getString(
-                "linked_${mode}_$target",
-                ""
-            ) ?: ""
-
-            if (saved.isNotBlank()) {
-                linkedApps[target] = saved
-                    .split("|")
-                    .filter { it.isNotBlank() }
-                    .toMutableList()
-            }
-        }
     }
 
     override fun onBackPressed() {
