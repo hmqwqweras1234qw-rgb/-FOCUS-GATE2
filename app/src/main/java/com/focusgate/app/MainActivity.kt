@@ -6,409 +6,441 @@ import android.os.Bundle
 import android.os.CountDownTimer
 import android.graphics.Color
 import android.view.Gravity
+import android.view.View
 import android.widget.*
+import android.text.Editable
+import android.text.TextWatcher
 
 class MainActivity : Activity() {
 
     private lateinit var layout: LinearLayout
     private lateinit var mode: String
+
     private val selectedApps = linkedSetOf<String>()
+    private val linkedApps = linkedMapOf<String, MutableList<String>>()
 
     private var timer: CountDownTimer? = null
-    private var timerText: TextView? = null
     private var timerType = "focus"
-    private var remainingMs = 0L
+    private var remainingMs = 25 * 60 * 1000L
+    private var isRunning = false
+
+    private var timerText: TextView? = null
 
     private val prefs by lazy {
         getSharedPreferences("focus_gate", MODE_PRIVATE)
     }
 
-    data class AppInfo(
-        val packageName: String,
-        val name: String
+    private val fixedModes = listOf(
+        "공부 모드",
+        "업무 모드",
+        "자유 모드"
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         mode = prefs.getString("mode", "공부 모드") ?: "공부 모드"
+
         loadSelectedApps()
+
+        timerType = prefs.getString("timer_type", "focus") ?: "focus"
+        remainingMs = prefs.getLong(
+            "timer_remaining",
+            getDurationMs()
+        )
+
+        isRunning = prefs.getBoolean("timer_running", false)
+
         showSettings()
 
-        if (prefs.getBoolean("timer_running", false)) {
-            timerType = prefs.getString("timer_type", "focus") ?: "focus"
-            val endAt = prefs.getLong("timer_end_at", 0L)
-            remainingMs = (endAt - System.currentTimeMillis()).coerceAtLeast(0L)
-
-            if (remainingMs > 0L) {
-                startCountdown()
-            } else {
-                finishTimer()
-            }
-        } else {
-            timerType = prefs.getString("timer_type", "focus") ?: "focus"
-            remainingMs = prefs.getLong("timer_remaining", getDurationMs())
+        if (isRunning) {
+            startCountdown()
+            showTimerScreen()
         }
     }
 
-    private fun loadSelectedApps() {
-        selectedApps.clear()
-        selectedApps.addAll(
-            prefs.getStringSet("blocked_$mode", emptySet()) ?: emptySet()
-        )
-    }
-
-    private fun saveBlockedApps() {
-        prefs.edit()
-            .putStringSet("blocked_$mode", selectedApps.toSet())
-            .apply()
-    }
-
-    private fun setupLayout() {
+    private fun createLayout() {
         layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 24)
-            setBackgroundColor(Color.rgb(245, 247, 255))
+            gravity = Gravity.CENTER
+            setPadding(30, 30, 30, 30)
+            setBackgroundColor(Color.WHITE)
         }
+
+        setContentView(layout)
     }
 
     private fun addTitle(text: String) {
         layout.addView(TextView(this).apply {
             this.text = text
-            textSize = 25f
+            textSize = 24f
+            setTextColor(Color.BLACK)
             gravity = Gravity.CENTER
-            setTextColor(Color.rgb(45, 55, 90))
-            setPadding(0, 20, 0, 25)
+            setPadding(0, 15, 0, 25)
         })
     }
 
     private fun addButton(text: String, action: () -> Unit) {
         layout.addView(Button(this).apply {
             this.text = text
+            textSize = 16f
             setOnClickListener { action() }
+
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+
+            params.setMargins(0, 6, 0, 6)
+            layoutParams = params
         })
     }
 
-    private fun getApps(): List<AppInfo> {
-        return packageManager.getInstalledApplications(0)
-            .filter {
-                it.packageName != packageName &&
-                packageManager.getLaunchIntentForPackage(it.packageName) != null
-            }
-            .map {
-                AppInfo(
-                    it.packageName,
-                    packageManager.getApplicationLabel(it).toString()
-                )
-            }
-            .sortedBy { it.name.lowercase() }
+    private fun loadSelectedApps() {
+        selectedApps.clear()
+
+        val saved = prefs.getStringSet(
+            "selected_$mode",
+            emptySet()
+        ) ?: emptySet()
+
+        selectedApps.addAll(saved)
     }
 
-    private fun getAppName(pkg: String): String {
-        return try {
-            packageManager.getApplicationLabel(
-                packageManager.getApplicationInfo(pkg, 0)
-            ).toString()
-        } catch (e: Exception) {
-            pkg
+    private fun saveSelectedApps() {
+        prefs.edit()
+            .putStringSet("selected_$mode", selectedApps.toSet())
+            .apply()
+    }
+
+    private fun getDurationMs(): Long {
+        return if (timerType == "focus") {
+            prefs.getLong("focus_duration_$mode", 25L) * 60 * 1000
+        } else {
+            prefs.getLong("break_duration_$mode", 5L) * 60 * 1000
         }
     }
-
-    private fun showSettings() {
-        setupLayout()
+        private fun showSettings() {
+        createLayout()
         addTitle("FOCUS GATE")
 
         layout.addView(TextView(this).apply {
-            text = "$mode 설정"
+            text = "현재 모드: $mode"
             textSize = 18f
+            setTextColor(Color.DKGRAY)
             gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 15)
         })
 
-        addButton("제한할 앱 선택") { showBlockedAppList() }
-        addButton("연결 앱 설정") { showConnectionSettings() }
-        addButton("실행 순서 설정") { showConnectionSettings() }
-        addButton("저장된 연결 확인") { showSavedConnections() }
-        addButton("집중 시간 설정") { showTimeSettings() }
-        addButton("휴식 전환 방식 설정") { showBreakModeSettings() }
-        addButton("타이머 시작") { showTimerScreen() }
-        addButton("모드 변경") { showModeScreen() }
+        addButton("제한할 앱 선택") {
+            showAppPicker()
+        }
 
-        setContentView(layout)
+        addButton("연결 앱 설정") {
+            showLinkedAppSettings()
+        }
+
+        addButton("실행 순서 설정") {
+            showLinkedOrderSettings()
+        }
+
+        addButton("저장된 연결 확인") {
+            showSavedConnections()
+        }
+
+        addButton("집중 시간 설정") {
+            showDurationSettings("focus")
+        }
+
+        addButton("휴식 시간 설정") {
+            showDurationSettings("break")
+        }
+
+        addButton("휴식 전환 방식 설정") {
+            showBreakModeSettings()
+        }
+
+        addButton("타이머 시작") {
+            if (remainingMs <= 0L) {
+                remainingMs = getDurationMs()
+            }
+            showTimerScreen()
+        }
+
+        addButton("모드 변경") {
+            showModeScreen()
+        }
     }
 
-    private fun showAppPicker(
-        title: String,
-        apps: List<AppInfo>,
-        initiallySelected: Set<String>,
-        onDone: (List<String>) -> Unit
-    ) {
-        val selected = initiallySelected.toMutableSet()
+    private fun showAppPicker() {
+        val apps = packageManager.getInstalledApplications(0)
+            .filter {
+                packageManager.getLaunchIntentForPackage(it.packageName) != null
+            }
+            .sortedBy {
+                packageManager.getApplicationLabel(it).toString()
+            }
+
+        val appNames = apps.map {
+            packageManager.getApplicationLabel(it).toString()
+        }
+
+        val packageNames = apps.map {
+            it.packageName
+        }
+
+        val checked = BooleanArray(apps.size) { index ->
+            selectedApps.contains(packageNames[index])
+        }
+
+        val searchBox = EditText(this).apply {
+            hint = "앱 검색"
+            setPadding(25, 20, 25, 20)
+        }
+
+        val listView = ListView(this)
+        val visibleIndices = apps.indices.toMutableList()
+
+        fun refreshList(query: String) {
+            visibleIndices.clear()
+
+            apps.indices.forEach { index ->
+                if (appNames[index].contains(query, ignoreCase = true)) {
+                    visibleIndices.add(index)
+                }
+            }
+
+            listView.adapter = object : ArrayAdapter<Int>(
+                this,
+                android.R.layout.simple_list_item_multiple_choice,
+                visibleIndices
+            ) {
+                override fun getView(
+                    position: Int,
+                    convertView: View?,
+                    parent: android.view.ViewGroup
+                ): View {
+                    val index = getItem(position)!!
+                    val view = super.getView(position, convertView, parent) as CheckedTextView
+                    view.text = appNames[index]
+                    view.isChecked = checked[index]
+                    return view
+                }
+            }
+        }
+
+        listView.choiceMode = ListView.CHOICE_MODE_MULTIPLE
+
+        refreshList("")
+
+        searchBox.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(
+                s: CharSequence?,
+                start: Int,
+                count: Int,
+                after: Int
+            ) {}
+
+            override fun onTextChanged(
+                s: CharSequence?,
+                start: Int,
+                before: Int,
+                count: Int
+            ) {
+                refreshList(s?.toString() ?: "")
+            }
+
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        listView.setOnItemClickListener { _, _, position, _ ->
+            val index = visibleIndices[position]
+            checked[index] = !checked[index]
+            listView.setItemChecked(position, checked[index])
+        }
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 10, 20, 10)
-        }
-
-        val search = EditText(this).apply {
-            hint = "앱 이름 검색"
-            setSingleLine(true)
-            textSize = 16f
-        }
-
-        val count = TextView(this).apply {
-            textSize = 14f
-            setPadding(0, 8, 0, 8)
-        }
-
-        val scroll = ScrollView(this)
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        scroll.addView(list)
-
-        fun updateList(query: String) {
-            list.removeAllViews()
-
-            val filtered = apps.filter {
-                it.name.contains(query, ignoreCase = true)
-            }
-
-            count.text = "선택한 앱: ${selected.size}개"
-
-            if (filtered.isEmpty()) {
-                list.addView(TextView(this).apply {
-                    text = "검색 결과가 없습니다."
-                    setPadding(8, 20, 8, 20)
-                })
-            }
-
-            filtered.forEach { app ->
-                val check = CheckBox(this).apply {
-                    text = app.name
-                    textSize = 16f
-                    isChecked = selected.contains(app.packageName)
-
-                    setOnCheckedChangeListener { _, checked ->
-                        if (checked) selected.add(app.packageName)
-                        else selected.remove(app.packageName)
-                        count.text = "선택한 앱: ${selected.size}개"
-                    }
-                }
-                list.addView(check)
-            }
-        }
-
-        search.addTextChangedListener(
-            object : android.text.TextWatcher {
-                override fun beforeTextChanged(
-                    s: CharSequence?, start: Int, count: Int, after: Int
-                ) {}
-
-                override fun onTextChanged(
-                    s: CharSequence?, start: Int, before: Int, count: Int
-                ) {
-                    updateList(s?.toString() ?: "")
-                }
-
-                override fun afterTextChanged(s: android.text.Editable?) {}
-            }
-        )
-
-        container.addView(search)
-        container.addView(count)
-        container.addView(
-            scroll,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
+            addView(searchBox)
+            addView(
+                listView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    650
+                )
             )
-        )
-
-        updateList("")
+        }
 
         AlertDialog.Builder(this)
-            .setTitle(title)
+            .setTitle("제한할 앱 선택")
             .setView(container)
-            .setPositiveButton("선택 완료") { _, _ ->
-                onDone(selected.toList())
+            .setPositiveButton("확인") { _, _ ->
+                selectedApps.clear()
+
+                apps.indices.forEach { index ->
+                    if (checked[index]) {
+                        selectedApps.add(packageNames[index])
+                    }
+                }
+
+                saveSelectedApps()
+                showSettings()
             }
             .setNegativeButton("취소", null)
             .show()
     }
 
-    private fun showBlockedAppList() {
-        showAppPicker(
-            "제한할 앱 검색 및 선택",
-            getApps(),
-            selectedApps
-        ) { result ->
-            selectedApps.clear()
-            selectedApps.addAll(result)
-            saveBlockedApps()
-            showSettings()
-        }
-    }
-
-    private fun showConnectionSettings() {
+    private fun showLinkedAppSettings() {
         if (selectedApps.isEmpty()) {
             AlertDialog.Builder(this)
-                .setMessage("먼저 제한할 앱을 선택해 주세요.")
+                .setMessage("먼저 제한할 앱을 선택해 줘.")
                 .setPositiveButton("확인", null)
                 .show()
             return
         }
 
-        val blockedList = selectedApps.toList()
+        val selectedList = selectedApps.toList()
+
+        val names = selectedList.map { packageName ->
+            try {
+                val info = packageManager.getApplicationInfo(packageName, 0)
+                packageManager.getApplicationLabel(info).toString()
+            } catch (e: Exception) {
+                packageName
+            }
+        }
 
         AlertDialog.Builder(this)
-            .setTitle("연결할 제한 앱 선택")
-            .setItems(
-                blockedList.map { getAppName(it) }.toTypedArray()
-            ) { _, which ->
-                showLinkedAppList(blockedList[which])
+            .setTitle("연결할 앱을 설정할 앱 선택")
+            .setItems(names.toTypedArray()) { _, which ->
+                showLinkedAppPicker(selectedList[which])
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    private fun showLinkedAppPicker(targetPackage: String) {
+        val apps = packageManager.getInstalledApplications(0)
+            .filter {
+                packageManager.getLaunchIntentForPackage(it.packageName) != null &&
+                    it.packageName != targetPackage
+            }
+            .sortedBy {
+                packageManager.getApplicationLabel(it).toString()
+            }
+
+        val names = apps.map {
+            packageManager.getApplicationLabel(it).toString()
+        }
+
+        val packages = apps.map {
+            it.packageName
+        }
+
+        val current = linkedApps[targetPackage] ?: mutableListOf()
+
+        val checked = BooleanArray(apps.size) { index ->
+            current.contains(packages[index])
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("연결 앱 선택")
+            .setMultiChoiceItems(names.toTypedArray(), checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setPositiveButton("저장") { _, _ ->
+                val result = mutableListOf<String>()
+
+                apps.indices.forEach { index ->
+                    if (checked[index]) {
+                        result.add(packages[index])
+                    }
+                }
+
+                linkedApps[targetPackage] = result
+                saveLinkedApps()
+                showLinkedAppSettings()
             }
             .setNegativeButton("취소", null)
             .show()
     }
 
-    private fun linkKey(blocked: String) = "links_${mode}_$blocked"
+    private fun saveLinkedApps() {
+        val editor = prefs.edit()
 
-    private fun getLinked(blocked: String): MutableList<String> {
-        return (prefs.getString(linkKey(blocked), "") ?: "")
-            .split("|")
-            .filter { it.isNotBlank() }
-            .toMutableList()
-    }
-
-    private fun saveLinked(blocked: String, linked: List<String>) {
-        prefs.edit()
-            .putString(linkKey(blocked), linked.joinToString("|"))
-            .apply()
-    }
-
-    private fun showLinkedAppList(blocked: String) {
-        val apps = getApps().filter {
-            it.packageName != blocked &&
-            !selectedApps.contains(it.packageName)
-        }
-
-        val linked = getLinked(blocked)
-
-        showAppPicker(
-            "${getAppName(blocked)} 연결 앱 검색",
-            apps,
-            linked.toSet()
-        ) { result ->
-            saveLinked(blocked, result)
-            showOrderSettings(blocked)
-        }
-    }
-
-    private fun showOrderSettings(blocked: String) {
-        val linked = getLinked(blocked)
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(20, 10, 20, 10)
-        }
-
-        val scroll = ScrollView(this)
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        scroll.addView(list)
-
-        fun refresh() {
-            list.removeAllViews()
-
-            if (linked.isEmpty()) {
-                list.addView(TextView(this).apply {
-                    text = "연결된 앱이 없습니다."
-                    setPadding(8, 20, 8, 20)
-                })
-            }
-
-            linked.forEachIndexed { index, pkg ->
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, 6, 0, 6)
-                }
-
-                val name = TextView(this).apply {
-                    text = "${index + 1}. ${getAppName(pkg)}"
-                    textSize = 15f
-                }
-
-                row.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
-
-                val up = Button(this).apply {
-                    text = "↑"
-                    isEnabled = index > 0
-                    setOnClickListener {
-                        val item = linked.removeAt(index)
-                        linked.add(index - 1, item)
-                        saveLinked(blocked, linked)
-                        refresh()
-                    }
-                }
-
-                val down = Button(this).apply {
-                    text = "↓"
-                    isEnabled = index < linked.lastIndex
-                    setOnClickListener {
-                        val item = linked.removeAt(index)
-                        linked.add(index + 1, item)
-                        saveLinked(blocked, linked)
-                        refresh()
-                    }
-                }
-
-                row.addView(up)
-                row.addView(down)
-                list.addView(row)
-            }
-        }
-
-        refresh()
-
-        container.addView(
-            scroll,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
+        linkedApps.forEach { (target, linked) ->
+            editor.putString(
+                "linked_${mode}_$target",
+                linked.joinToString("|")
             )
-        )
+        }
+
+        editor.apply()
+    }    private fun showLinkedOrderSettings() {
+        if (selectedApps.isEmpty()) {
+            Toast.makeText(this, "먼저 제한할 앱을 선택해 줘.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val selectedList = selectedApps.toList()
+
+        val names = selectedList.map { packageName ->
+            try {
+                val info = packageManager.getApplicationInfo(packageName, 0)
+                packageManager.getApplicationLabel(info).toString()
+            } catch (e: Exception) {
+                packageName
+            }
+        }
 
         AlertDialog.Builder(this)
-            .setTitle("${getAppName(blocked)} 실행 순서")
-            .setView(container)
-            .setPositiveButton("완료", null)
-            .setNeutralButton("앱 추가 / 삭제") { _, _ ->
-                showLinkedAppList(blocked)
+            .setTitle("실행 순서를 설정할 앱 선택")
+            .setItems(names.toTypedArray()) { _, which ->
+                showOrderForApp(selectedList[which])
             }
-            .setNegativeButton("실행 방식") { _, _ ->
-                showExecutionMode(blocked)
-            }
+            .setNegativeButton("닫기", null)
             .show()
     }
 
-    private fun showExecutionMode(blocked: String) {
-        val key = "order_${mode}_$blocked"
-        val current = prefs.getInt(key, 0)
+    private fun showOrderForApp(targetPackage: String) {
+        val linked = linkedApps[targetPackage] ?: mutableListOf()
 
-        val options = arrayOf("등록한 순서대로", "랜덤하게")
+        if (linked.isEmpty()) {
+            Toast.makeText(this, "먼저 연결 앱을 설정해 줘.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val names = linked.map { packageName ->
+            try {
+                val info = packageManager.getApplicationInfo(packageName, 0)
+                packageManager.getApplicationLabel(info).toString()
+            } catch (e: Exception) {
+                packageName
+            }
+        }
+
+        val order = linked.toMutableList()
 
         AlertDialog.Builder(this)
-            .setTitle("앱 실행 방식")
-            .setSingleChoiceItems(options, current) { dialog, which ->
-                prefs.edit().putInt(key, which).apply()
-                dialog.dismiss()
-                showOrderSettings(blocked)
+            .setTitle("실행 순서")
+            .setItems(names.toTypedArray()) { _, which ->
+                if (which < order.lastIndex) {
+                    val item = order.removeAt(which)
+                    order.add(which + 1, item)
+                    linkedApps[targetPackage] = order
+                    saveLinkedApps()
+                    showOrderForApp(targetPackage)
+                } else {
+                    Toast.makeText(
+                        this,
+                        "마지막 앱은 아래로 이동할 수 없어.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            .setPositiveButton("완료") { _, _ ->
+                linkedApps[targetPackage] = order
+                saveLinkedApps()
             }
             .setNegativeButton("취소", null)
             .show()
@@ -417,170 +449,130 @@ class MainActivity : Activity() {
     private fun showSavedConnections() {
         val message = StringBuilder()
 
-        for (blocked in selectedApps) {
-            message.append(getAppName(blocked)).append("\n")
-            val linked = getLinked(blocked)
-
-            if (linked.isEmpty()) {
-                message.append("  연결 앱 없음\n")
-            } else {
-                linked.forEachIndexed { index, pkg ->
-                    message.append("${index + 1}. ")
-                        .append(getAppName(pkg)).append("\n")
-                }
+        selectedApps.forEach { target ->
+            val targetName = try {
+                val info = packageManager.getApplicationInfo(target, 0)
+                packageManager.getApplicationLabel(info).toString()
+            } catch (e: Exception) {
+                target
             }
 
-            val random = prefs.getInt("order_${mode}_$blocked", 0)
-            message.append(
-                if (random == 1) "실행 방식: 랜덤\n\n"
-                else "실행 방식: 등록 순서\n\n"
-            )
+            message.append("■ $targetName\n")
+
+            val linked = linkedApps[target] ?: emptyList<String>()
+
+            if (linked.isEmpty()) {
+                message.append("  연결된 앱 없음\n\n")
+            } else {
+                linked.forEachIndexed { index, packageName ->
+                    val appName = try {
+                        val info = packageManager.getApplicationInfo(packageName, 0)
+                        packageManager.getApplicationLabel(info).toString()
+                    } catch (e: Exception) {
+                        packageName
+                    }
+
+                    message.append("  ${index + 1}. $appName\n")
+                }
+
+                message.append("\n")
+            }
         }
 
         AlertDialog.Builder(this)
             .setTitle("저장된 연결")
             .setMessage(
-                if (message.isEmpty()) "저장된 연결이 없습니다."
+                if (message.isEmpty()) "저장된 연결이 없어."
                 else message.toString()
             )
             .setPositiveButton("확인", null)
             .show()
     }
 
-    private fun focusKey() = "focus_minutes_$mode"
-    private fun breakKey() = "break_minutes_$mode"
-
-    private fun getFocusMinutes(): Int {
-        val default = if (mode == "업무 모드") 90 else 50
-        return prefs.getInt(focusKey(), default)
-    }
-
-    private fun getBreakMinutes(): Int {
-        return prefs.getInt(breakKey(), 10)
-    }
-
-    private fun showTimeSettings() {
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24, 10, 24, 10)
+    private fun showDurationSettings(type: String) {
+        val key = if (type == "focus") {
+            "focus_duration_$mode"
+        } else {
+            "break_duration_$mode"
         }
 
-        val focusLabel = TextView(this).apply {
-            text = "집중 시간 (분)"
-            textSize = 16f
-        }
+        val defaultValue = if (type == "focus") 25L else 5L
+        val currentValue = prefs.getLong(key, defaultValue)
 
-        val focusPicker = NumberPicker(this).apply {
-            minValue = 1
-            maxValue = 240
-            value = getFocusMinutes()
+        val input = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(currentValue.toString())
+            hint = "분 단위로 입력"
         }
-
-        val breakLabel = TextView(this).apply {
-            text = "휴식 시간 (분)"
-            textSize = 16f
-        }
-
-        val breakPicker = NumberPicker(this).apply {
-            minValue = 1
-            maxValue = 60
-            value = getBreakMinutes()
-        }
-
-        container.addView(focusLabel)
-        container.addView(focusPicker)
-        container.addView(breakLabel)
-        container.addView(breakPicker)
 
         AlertDialog.Builder(this)
-            .setTitle("$mode 시간 설정")
-            .setView(container)
+            .setTitle(
+                if (type == "focus") "집중 시간 설정" else "휴식 시간 설정"
+            )
+            .setMessage("시간을 분 단위로 입력해 줘.")
+            .setView(input)
             .setPositiveButton("저장") { _, _ ->
-                prefs.edit()
-                    .putInt(focusKey(), focusPicker.value)
-                    .putInt(breakKey(), breakPicker.value)
-                    .apply()
+                val value = input.text.toString().toLongOrNull()
 
-                Toast.makeText(this, "시간 설정 저장 완료", Toast.LENGTH_SHORT).show()
+                if (value != null && value > 0) {
+                    prefs.edit().putLong(key, value).apply()
+
+                    if (timerType == type && !isRunning) {
+                        remainingMs = getDurationMs()
+                    }
+
+                    Toast.makeText(this, "저장했어.", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "1분 이상 입력해 줘.", Toast.LENGTH_SHORT).show()
+                }
+
                 showSettings()
             }
-            .setNegativeButton("취소", null)
+            .setNegativeButton("취소") { _, _ ->
+                showSettings()
+            }
             .show()
-    }
-
-    // 자동 / 수동 휴식 전환
-    private fun breakModeKey() = "break_auto_$mode"
-
-    private fun isAutoBreak(): Boolean {
-        return prefs.getBoolean(breakModeKey(), false)
     }
 
     private fun showBreakModeSettings() {
-        val options = arrayOf(
-            "수동 전환",
-            "자동 전환"
+        val current = prefs.getBoolean("auto_break_$mode", true)
+
+        val choices = arrayOf(
+            "자동 전환",
+            "수동 전환"
         )
 
-        val current = if (isAutoBreak()) 1 else 0
-
         AlertDialog.Builder(this)
-            .setTitle("휴식 전환 방식")
-            .setSingleChoiceItems(options, current) { dialog, which ->
+            .setTitle("집중과 휴식 전환 방식")
+            .setSingleChoiceItems(
+                choices,
+                if (current) 0 else 1
+            ) { dialog, which ->
                 prefs.edit()
-                    .putBoolean(breakModeKey(), which == 1)
+                    .putBoolean("auto_break_$mode", which == 0)
                     .apply()
 
                 dialog.dismiss()
-
-                Toast.makeText(
-                    this,
-                    if (which == 1) "자동 전환으로 설정했어요."
-                    else "수동 전환으로 설정했어요.",
-                    Toast.LENGTH_SHORT
-                ).show()
-
                 showSettings()
             }
             .setNegativeButton("취소", null)
             .show()
-    }
-
-    private fun showTimerScreen() {
-        setupLayout()
-        addTitle("FOCUS TIMER")
-
-        val typeName = if (timerType == "focus") "집중 시간" else "휴식 시간"
-
-        layout.addView(TextView(this).apply {
-            text = "$mode · $typeName"
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setPadding(0, 10, 0, 20)
-        })
+    }    private fun showTimerScreen() {
+        createLayout()
+        addTitle(if (timerType == "focus") "집중 시간" else "휴식 시간")
 
         timerText = TextView(this).apply {
             textSize = 42f
+            setTextColor(Color.BLACK)
             gravity = Gravity.CENTER
-            setTextColor(Color.rgb(45, 55, 90))
-            setPadding(0, 30, 0, 30)
+            setPadding(0, 20, 0, 30)
         }
 
         layout.addView(timerText)
         updateTimerText()
 
-        addButton("집중 타이머") {
-            changeTimerType("focus")
-        }
-
-        addButton("휴식 타이머") {
-            changeTimerType("break")
-        }
-
-        addButton(
-            if (prefs.getBoolean("timer_running", false)) "일시정지"
-            else "시작"
-        ) {
-            if (prefs.getBoolean("timer_running", false)) {
+        addButton(if (isRunning) "일시 정지" else "시작") {
+            if (isRunning) {
                 pauseTimer()
             } else {
                 startTimer()
@@ -588,50 +580,37 @@ class MainActivity : Activity() {
             showTimerScreen()
         }
 
-        addButton("초기화") {
+        addButton("시간 초기화") {
             resetTimer()
             showTimerScreen()
         }
 
-        addButton("시간 설정") {
-            showTimeSettings()
-        }
+        addButton("집중 / 휴식 전환") {
+            timer?.cancel()
+            timer = null
+            isRunning = false
 
-        addButton("휴식 전환 방식 설정") {
-            showBreakModeSettings()
+            timerType = if (timerType == "focus") "break" else "focus"
+            remainingMs = getDurationMs()
+
+            saveTimerState()
+            showTimerScreen()
         }
 
         addButton("메인 화면") {
             showSettings()
         }
-
-        setContentView(layout)
     }
 
-    private fun getDurationMs(): Long {
-        val minutes = if (timerType == "focus") {
-            getFocusMinutes()
-        } else {
-            getBreakMinutes()
-        }
+    private fun updateTimerText() {
+        val minutes = remainingMs / 1000 / 60
+        val seconds = (remainingMs / 1000) % 60
 
-        return minutes * 60_000L
-    }
-
-    private fun changeTimerType(type: String) {
-        timer?.cancel()
-        timer = null
-
-        timerType = type
-        remainingMs = getDurationMs()
-
-        prefs.edit()
-            .putString("timer_type", timerType)
-            .putLong("timer_remaining", remainingMs)
-            .putBoolean("timer_running", false)
-            .apply()
-
-        showTimerScreen()
+        timerText?.text = String.format(
+            "%02d:%02d",
+            minutes,
+            seconds
+        )
     }
 
     private fun startTimer() {
@@ -639,149 +618,198 @@ class MainActivity : Activity() {
             remainingMs = getDurationMs()
         }
 
-        if (remainingMs <= 0L) return
-
         startCountdown()
     }
 
     private fun startCountdown() {
         timer?.cancel()
 
-        val endAt = System.currentTimeMillis() + remainingMs
+        isRunning = true
+        saveTimerState()
 
-        prefs.edit()
-            .putString("timer_type", timerType)
-            .putLong("timer_end_at", endAt)
-            .putBoolean("timer_running", true)
-            .apply()
-
-        timer = object : CountDownTimer(remainingMs, 1000L) {
-
+        timer = object : CountDownTimer(remainingMs, 1000) {
             override fun onTick(millisUntilFinished: Long) {
                 remainingMs = millisUntilFinished
-
-                prefs.edit()
-                    .putLong("timer_remaining", remainingMs)
-                    .apply()
-
                 updateTimerText()
+                saveTimerState()
             }
 
             override fun onFinish() {
+                remainingMs = 0L
+                isRunning = false
+                timer = null
+                saveTimerState()
                 finishTimer()
             }
         }.start()
     }
 
-    private fun finishTimer() {
-        timer?.cancel()
-        timer = null
-        remainingMs = 0L
-
-        prefs.edit()
-            .putLong("timer_remaining", 0L)
-            .putBoolean("timer_running", false)
-            .apply()
-
-        updateTimerText()
-
-        if (isAutoBreak()) {
-            timerType = if (timerType == "focus") "break" else "focus"
-            remainingMs = getDurationMs()
-
-            prefs.edit()
-                .putString("timer_type", timerType)
-                .putLong("timer_remaining", remainingMs)
-                .apply()
-
-            Toast.makeText(
-                this,
-                if (timerType == "break") "집중 종료! 휴식을 시작합니다."
-                else "휴식 종료! 집중을 시작합니다.",
-                Toast.LENGTH_LONG
-            ).show()
-
-            startCountdown()
-            showTimerScreen()
-        } else {
-            Toast.makeText(
-                this,
-                if (timerType == "focus") "집중 시간이 끝났어요! 휴식 타이머를 직접 시작해 주세요."
-                else "휴식 시간이 끝났어요! 집중 타이머를 직접 시작해 주세요.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
     private fun pauseTimer() {
-        val endAt = prefs.getLong("timer_end_at", 0L)
-        remainingMs = (endAt - System.currentTimeMillis()).coerceAtLeast(0L)
-
         timer?.cancel()
         timer = null
-
-        prefs.edit()
-            .putLong("timer_remaining", remainingMs)
-            .putBoolean("timer_running", false)
-            .apply()
+        isRunning = false
+        saveTimerState()
     }
 
     private fun resetTimer() {
         timer?.cancel()
         timer = null
 
+        isRunning = false
         remainingMs = getDurationMs()
 
-        prefs.edit()
-            .putLong("timer_remaining", remainingMs)
-            .putBoolean("timer_running", false)
-            .apply()
+        saveTimerState()
     }
 
-    private fun updateTimerText() {
-        val totalSeconds = (remainingMs / 1000L).coerceAtLeast(0L)
-        val minutes = totalSeconds / 60L
-        val seconds = totalSeconds % 60L
+    private fun finishTimer() {
+        val autoBreak = prefs.getBoolean("auto_break_$mode", true)
 
-        timerText?.text = String.format("%02d:%02d", minutes, seconds)
+        if (autoBreak) {
+            timerType = if (timerType == "focus") "break" else "focus"
+            remainingMs = getDurationMs()
+
+            saveTimerState()
+            showTimerScreen()
+            startCountdown()
+        } else {
+            remainingMs = 0L
+            saveTimerState()
+
+            AlertDialog.Builder(this)
+                .setTitle("시간 종료")
+                .setMessage(
+                    if (timerType == "focus") {
+                        "집중 시간이 끝났어!"
+                    } else {
+                        "휴식 시간이 끝났어!"
+                    }
+                )
+                .setPositiveButton("확인") { _, _ ->
+                    showTimerScreen()
+                }
+                .show()
+        }
+    }
+
+    private fun saveTimerState() {
+        prefs.edit()
+            .putString("timer_type", timerType)
+            .putLong("timer_remaining", remainingMs)
+            .putBoolean("timer_running", isRunning)
+            .apply()
+    }    private fun getCustomModes(): MutableSet<String> {
+        return prefs.getStringSet(
+            "custom_modes",
+            emptySet()
+        )?.toMutableSet() ?: mutableSetOf()
     }
 
     private fun showModeScreen() {
-        setupLayout()
-        addTitle("모드 선택")
+        val customModes = getCustomModes().sorted()
 
-        val modes = arrayOf(
-            "공부 모드",
-            "업무 모드",
-            "자유 모드",
-            "사용자 지정"
-        )
+        val choices = fixedModes +
+            customModes +
+            listOf("+ 사용자 지정 모드 만들기")
 
-        val spinner = Spinner(this)
-        spinner.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            modes
-        )
+        AlertDialog.Builder(this)
+            .setTitle("모드 선택")
+            .setItems(choices.toTypedArray()) { _, which ->
+                if (which < fixedModes.size) {
+                    changeMode(fixedModes[which])
+                } else if (which < fixedModes.size + customModes.size) {
+                    changeMode(customModes[which - fixedModes.size])
+                } else {
+                    showCreateCustomMode()
+                }
+            }
+            .setNegativeButton("취소") { _, _ ->
+                showSettings()
+            }
+            .show()
+    }
 
-        layout.addView(spinner)
-
-        addButton("선택 완료") {
-            mode = spinner.selectedItem.toString()
-            prefs.edit().putString("mode", mode).apply()
-            loadSelectedApps()
-            showSettings()
+    private fun showCreateCustomMode() {
+        val input = EditText(this).apply {
+            hint = "예: 영어 공부, 독서, 자격증"
+            setSingleLine(true)
         }
 
-        setContentView(layout)
+        AlertDialog.Builder(this)
+            .setTitle("새 사용자 지정 모드")
+            .setMessage("원하는 모드 이름을 입력해 줘.")
+            .setView(input)
+            .setPositiveButton("만들기") { _, _ ->
+                val name = input.text.toString().trim()
+
+                if (name.isBlank()) {
+                    Toast.makeText(
+                        this,
+                        "모드 이름을 입력해 줘.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    showCreateCustomMode()
+                } else {
+                    val customModes = getCustomModes()
+                    customModes.add(name)
+
+                    prefs.edit()
+                        .putStringSet("custom_modes", customModes)
+                        .apply()
+
+                    changeMode(name)
+                }
+            }
+            .setNegativeButton("취소") { _, _ ->
+                showModeScreen()
+            }
+            .show()
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
+    private fun changeMode(newMode: String) {
+        timer?.cancel()
+        timer = null
+        isRunning = false
+
+        mode = newMode
+
+        prefs.edit()
+            .putString("mode", mode)
+            .putBoolean("timer_running", false)
+            .apply()
+
+        timerType = "focus"
+        remainingMs = getDurationMs()
+
+        saveTimerState()
+        loadSelectedApps()
+        loadLinkedApps()
+
+        showSettings()
     }
 
-    @Deprecated("Deprecated in Android")
+    private fun loadLinkedApps() {
+        linkedApps.clear()
+
+        selectedApps.forEach { target ->
+            val saved = prefs.getString(
+                "linked_${mode}_$target",
+                ""
+            ) ?: ""
+
+            if (saved.isNotBlank()) {
+                linkedApps[target] = saved
+                    .split("|")
+                    .filter { it.isNotBlank() }
+                    .toMutableList()
+            }
+        }
+    }
+
     override fun onBackPressed() {
+        if (isRunning) {
+            pauseTimer()
+        }
+
         showSettings()
     }
 }
