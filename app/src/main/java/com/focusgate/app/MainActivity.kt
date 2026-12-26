@@ -512,43 +512,49 @@ styleInput(searchInput)
     }
 
     private fun showTimeSettings() {
-        val focusInput = EditText(this).apply {
-    hint = "집중 시간(분)"
-    inputType = android.text.InputType.TYPE_CLASS_NUMBER
-    setText(focusMinutes.toString())
-}
+    val focusInput = EditText(this).apply {
+        hint = "집중 시간(분)"
+        inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        setText(focusMinutes.toString())
+    }
+    styleInput(focusInput)
 
-styleInput(focusInput)
+    val breakInput = EditText(this).apply {
+        hint = "휴식 시간(분)"
+        inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        setText(breakMinutes.toString())
+    }
+    styleInput(breakInput)
 
-val breakInput = EditText(this).apply {
-    hint = "휴식 시간(분)"
-    inputType = android.text.InputType.TYPE_CLASS_NUMBER
-    setText(breakMinutes.toString())
-}
-
-styleInput(breakInput)
-        AlertDialog.Builder(this)
-            .setTitle("시간 설정")
-            .setView(container)
-            .setPositiveButton("저장") { _, _ ->
-                focusMinutes = focusInput.text.toString()
-                    .toIntOrNull()?.coerceAtLeast(1) ?: 25
-
-                breakMinutes = breakInput.text.toString()
-                    .toIntOrNull()?.coerceAtLeast(1) ?: 5
-
-                if (!isRunning) {
-                    remainingTime = getDuration()
-                }
-
-                saveSettings()
-                saveTimerState()
-                showSettings()
-            }
-            .setNegativeButton("취소", null)
-            .show()
+    val container = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(40, 20, 40, 0)
+        addView(focusInput)
+        addView(breakInput)
     }
 
+    AlertDialog.Builder(this)
+        .setTitle("시간 설정")
+        .setView(container)
+        .setPositiveButton("저장") { _, _ ->
+            focusMinutes = focusInput.text.toString()
+                .toIntOrNull()?.coerceAtLeast(1) ?: 25
+
+            breakMinutes = breakInput.text.toString()
+                .toIntOrNull()?.coerceAtLeast(1) ?: 5
+
+            if (!isRunning) {
+                remainingTime = getDuration()
+            }
+
+            saveSettings()
+            saveTimerState()
+            showSettings()
+        }
+        .setNegativeButton("취소", null)
+        .show()
+    }
+    
     private fun showAutoLinkModeSettings() {
         val options = arrayOf(
             "항상 활성화",
@@ -602,7 +608,9 @@ styleInput(breakInput)
     private fun createCustomMode() {
         val input = EditText(this).apply {
             hint = "새 모드 이름"
-        }styleInput(input)
+        }
+        
+        styleInput(input)
 
         AlertDialog.Builder(this)
             .setTitle("사용자 모드 만들기")
