@@ -23,9 +23,8 @@ class FocusAccessibilityService : AccessibilityService() {
 
         val prefs = getSharedPreferences("FOCUS_GATE", MODE_PRIVATE)
 
-        // 휴식 중에는 제한 기능을 항상 해제
-        val restActive = prefs.getBoolean("rest_active", false)
-        if (restActive) return
+        // 휴식 중에는 제한하지 않음
+        if (prefs.getBoolean("rest_active", false)) return
 
         val selectedApps = prefs.getStringSet(
             "selected_apps",
@@ -39,9 +38,11 @@ class FocusAccessibilityService : AccessibilityService() {
             "always"
         ) ?: "always"
 
+        val isFocus = prefs.getBoolean("is_focus", true)
+
         val shouldActivate = when (autoLinkMode) {
             "always" -> true
-            "focus" -> true
+            "focus" -> isFocus
             else -> false
         }
 
