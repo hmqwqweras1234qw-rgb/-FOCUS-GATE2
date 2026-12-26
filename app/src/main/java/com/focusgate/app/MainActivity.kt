@@ -102,6 +102,8 @@ class MainActivity : Activity() {
                 startActivity(targetIntent)
             }
         }
+
+        }
         
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -344,7 +346,7 @@ class MainActivity : Activity() {
         }
         }
     
-    ㅣ
+
 
     private fun addFocusTime(elapsed: Long) {
         if (isRest || !isRunning) return
@@ -387,7 +389,7 @@ class MainActivity : Activity() {
 
    
 
- ㅣ
+ 
 
     private fun pauseTimer() {
         if (isRunning && !isRest) {
@@ -556,7 +558,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    ㅣ    private fun finishRest() {
+        private fun finishRest() {
         timer?.cancel()
         timer = null
 
