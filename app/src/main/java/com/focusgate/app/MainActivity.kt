@@ -32,11 +32,9 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         mode = prefs.getString("mode", "공부 모드") ?: "공부 모드"
-
         loadSelectedApps()
         showSettings()
 
-        // 이전에 실행하던 타이머가 있다면 이어서 진행
         if (prefs.getBoolean("timer_running", false)) {
             timerType = prefs.getString("timer_type", "focus") ?: "focus"
             val endAt = prefs.getLong("timer_end_at", 0L)
@@ -45,8 +43,11 @@ class MainActivity : Activity() {
             if (remainingMs > 0L) {
                 startCountdown()
             } else {
-                prefs.edit().putBoolean("timer_running", false).apply()
+                finishTimer()
             }
+        } else {
+            timerType = prefs.getString("timer_type", "focus") ?: "focus"
+            remainingMs = prefs.getLong("timer_remaining", getDurationMs())
         }
     }
 
@@ -113,7 +114,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // 메인 화면
     private fun showSettings() {
         setupLayout()
         addTitle("FOCUS GATE")
@@ -124,38 +124,18 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         })
 
-        addButton("제한할 앱 선택") {
-            showBlockedAppList()
-        }
-
-        addButton("연결 앱 설정") {
-            showConnectionSettings()
-        }
-
-        addButton("실행 순서 설정") {
-            showConnectionSettings()
-        }
-
-        addButton("저장된 연결 확인") {
-            showSavedConnections()
-        }
-
-        addButton("집중 시간 설정") {
-            showTimeSettings()
-        }
-
-        addButton("타이머 시작") {
-            showTimerScreen()
-        }
-
-        addButton("모드 변경") {
-            showModeScreen()
-        }
+        addButton("제한할 앱 선택") { showBlockedAppList() }
+        addButton("연결 앱 설정") { showConnectionSettings() }
+        addButton("실행 순서 설정") { showConnectionSettings() }
+        addButton("저장된 연결 확인") { showSavedConnections() }
+        addButton("집중 시간 설정") { showTimeSettings() }
+        addButton("휴식 전환 방식 설정") { showBreakModeSettings() }
+        addButton("타이머 시작") { showTimerScreen() }
+        addButton("모드 변경") { showModeScreen() }
 
         setContentView(layout)
     }
 
-    // 앱 검색 및 선택
     private fun showAppPicker(
         title: String,
         apps: List<AppInfo>,
@@ -212,7 +192,6 @@ class MainActivity : Activity() {
                     setOnCheckedChangeListener { _, checked ->
                         if (checked) selected.add(app.packageName)
                         else selected.remove(app.packageName)
-
                         count.text = "선택한 앱: ${selected.size}개"
                     }
                 }
@@ -238,7 +217,6 @@ class MainActivity : Activity() {
 
         container.addView(search)
         container.addView(count)
-
         container.addView(
             scroll,
             LinearLayout.LayoutParams(
@@ -295,8 +273,7 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun linkKey(blocked: String) =
-        "links_${mode}_$blocked"
+    private fun linkKey(blocked: String) = "links_${mode}_$blocked"
 
     private fun getLinked(blocked: String): MutableList<String> {
         return (prefs.getString(linkKey(blocked), "") ?: "")
@@ -305,10 +282,7 @@ class MainActivity : Activity() {
             .toMutableList()
     }
 
-    private fun saveLinked(
-        blocked: String,
-        linked: List<String>
-    ) {
+    private fun saveLinked(blocked: String, linked: List<String>) {
         prefs.edit()
             .putString(linkKey(blocked), linked.joinToString("|"))
             .apply()
@@ -332,7 +306,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // 연결 앱 순서 변경
     private fun showOrderSettings(blocked: String) {
         val linked = getLinked(blocked)
 
@@ -370,10 +343,7 @@ class MainActivity : Activity() {
                     textSize = 15f
                 }
 
-                row.addView(
-                    name,
-                    LinearLayout.LayoutParams(0, -2, 1f)
-                )
+                row.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
 
                 val up = Button(this).apply {
                     text = "↑"
@@ -431,10 +401,7 @@ class MainActivity : Activity() {
         val key = "order_${mode}_$blocked"
         val current = prefs.getInt(key, 0)
 
-        val options = arrayOf(
-            "등록한 순서대로",
-            "랜덤하게"
-        )
+        val options = arrayOf("등록한 순서대로", "랜덤하게")
 
         AlertDialog.Builder(this)
             .setTitle("앱 실행 방식")
@@ -452,7 +419,6 @@ class MainActivity : Activity() {
 
         for (blocked in selectedApps) {
             message.append(getAppName(blocked)).append("\n")
-
             val linked = getLinked(blocked)
 
             if (linked.isEmpty()) {
@@ -460,13 +426,11 @@ class MainActivity : Activity() {
             } else {
                 linked.forEachIndexed { index, pkg ->
                     message.append("${index + 1}. ")
-                        .append(getAppName(pkg))
-                        .append("\n")
+                        .append(getAppName(pkg)).append("\n")
                 }
             }
 
             val random = prefs.getInt("order_${mode}_$blocked", 0)
-
             message.append(
                 if (random == 1) "실행 방식: 랜덤\n\n"
                 else "실행 방식: 등록 순서\n\n"
@@ -483,7 +447,6 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // 모드별 집중 시간과 휴식 시간
     private fun focusKey() = "focus_minutes_$mode"
     private fun breakKey() = "break_minutes_$mode"
 
@@ -545,7 +508,43 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // 타이머 화면
+    // 자동 / 수동 휴식 전환
+    private fun breakModeKey() = "break_auto_$mode"
+
+    private fun isAutoBreak(): Boolean {
+        return prefs.getBoolean(breakModeKey(), false)
+    }
+
+    private fun showBreakModeSettings() {
+        val options = arrayOf(
+            "수동 전환",
+            "자동 전환"
+        )
+
+        val current = if (isAutoBreak()) 1 else 0
+
+        AlertDialog.Builder(this)
+            .setTitle("휴식 전환 방식")
+            .setSingleChoiceItems(options, current) { dialog, which ->
+                prefs.edit()
+                    .putBoolean(breakModeKey(), which == 1)
+                    .apply()
+
+                dialog.dismiss()
+
+                Toast.makeText(
+                    this,
+                    if (which == 1) "자동 전환으로 설정했어요."
+                    else "수동 전환으로 설정했어요.",
+                    Toast.LENGTH_SHORT
+                ).show()
+
+                showSettings()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
     private fun showTimerScreen() {
         setupLayout()
         addTitle("FOCUS TIMER")
@@ -567,7 +566,6 @@ class MainActivity : Activity() {
         }
 
         layout.addView(timerText)
-
         updateTimerText()
 
         addButton("집중 타이머") {
@@ -597,6 +595,10 @@ class MainActivity : Activity() {
 
         addButton("시간 설정") {
             showTimeSettings()
+        }
+
+        addButton("휴식 전환 방식 설정") {
+            showBreakModeSettings()
         }
 
         addButton("메인 화면") {
@@ -640,7 +642,6 @@ class MainActivity : Activity() {
         if (remainingMs <= 0L) return
 
         startCountdown()
-        showTimerScreen()
     }
 
     private fun startCountdown() {
@@ -667,28 +668,53 @@ class MainActivity : Activity() {
             }
 
             override fun onFinish() {
-                remainingMs = 0L
-                timer = null
-
-                prefs.edit()
-                    .putLong("timer_remaining", 0L)
-                    .putBoolean("timer_running", false)
-                    .apply()
-
-                updateTimerText()
-
-                Toast.makeText(
-                    this@MainActivity,
-                    if (timerType == "focus") "집중 시간이 끝났어요!" else "휴식 시간이 끝났어요!",
-                    Toast.LENGTH_LONG
-                ).show()
+                finishTimer()
             }
         }.start()
     }
 
+    private fun finishTimer() {
+        timer?.cancel()
+        timer = null
+        remainingMs = 0L
+
+        prefs.edit()
+            .putLong("timer_remaining", 0L)
+            .putBoolean("timer_running", false)
+            .apply()
+
+        updateTimerText()
+
+        if (isAutoBreak()) {
+            timerType = if (timerType == "focus") "break" else "focus"
+            remainingMs = getDurationMs()
+
+            prefs.edit()
+                .putString("timer_type", timerType)
+                .putLong("timer_remaining", remainingMs)
+                .apply()
+
+            Toast.makeText(
+                this,
+                if (timerType == "break") "집중 종료! 휴식을 시작합니다."
+                else "휴식 종료! 집중을 시작합니다.",
+                Toast.LENGTH_LONG
+            ).show()
+
+            startCountdown()
+            showTimerScreen()
+        } else {
+            Toast.makeText(
+                this,
+                if (timerType == "focus") "집중 시간이 끝났어요! 휴식 타이머를 직접 시작해 주세요."
+                else "휴식 시간이 끝났어요! 집중 타이머를 직접 시작해 주세요.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     private fun pauseTimer() {
         val endAt = prefs.getLong("timer_end_at", 0L)
-
         remainingMs = (endAt - System.currentTimeMillis()).coerceAtLeast(0L)
 
         timer?.cancel()
@@ -720,7 +746,6 @@ class MainActivity : Activity() {
         timerText?.text = String.format("%02d:%02d", minutes, seconds)
     }
 
-    // 모드 변경
     private fun showModeScreen() {
         setupLayout()
         addTitle("모드 선택")
@@ -753,7 +778,6 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        // 타이머는 앱 화면을 벗어나도 저장된 종료 시각을 기준으로 이어짐
     }
 
     @Deprecated("Deprecated in Android")
