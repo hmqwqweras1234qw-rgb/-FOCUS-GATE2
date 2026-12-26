@@ -85,6 +85,8 @@ if (isRunning) {
     saveTimerState()
 }
 
+}
+    
     private fun createRootLayout() {
         rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
