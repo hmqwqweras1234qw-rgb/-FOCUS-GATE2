@@ -85,12 +85,24 @@ class MainActivity : Activity() {
         createRootLayout()
         showHome()
 
-        if (isRunning) {
+                if (isRunning) {
             isRunning = false
             startTimer()
         }
-       
+
+        val targetPackage = intent.getStringExtra("launch_target")
+
+        if (!targetPackage.isNullOrEmpty()) {
+            val targetIntent = packageManager
+                .getLaunchIntentForPackage(targetPackage)
+
+            targetIntent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+            if (targetIntent != null) {
+                startActivity(targetIntent)
+            }
         }
+        
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
