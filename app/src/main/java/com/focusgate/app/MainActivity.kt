@@ -37,10 +37,10 @@ class MainActivity : Activity() {
     private var shortRestMs = 0L
     private var longRestUnlocked = false
 
-    private var focusMinutes = 25
-    private var breakMinutes = 5
-    private var longRestMinutes = 30
-
+    private var focusMinutes = 10
+private var breakMinutes = 3
+private var longRestMinutes = 30
+    
     private var currentMode = "기본 모드"
     private var autoLinkMode = "always"
 
@@ -351,24 +351,17 @@ class MainActivity : Activity() {
     private fun addFocusTime(elapsed: Long) {
         if (isRest || !isRunning) return
 
-        focusTotalMs += elapsed
-        focusProgressMs += elapsed
+        while (focusProgressMs >= focusInterval) {
+    focusProgressMs -= focusInterval
 
-        val tenMinutes = 10 * 60 * 1000L
-        val threeMinutes = 3 * 60 * 1000L
-        val maxShortRest = 30 * 60 * 1000L
-
-        while (focusProgressMs >= tenMinutes) {
-            focusProgressMs -= tenMinutes
-
-            val previousBalance = shortRestMs
-            shortRestMs = (shortRestMs + threeMinutes)
-                .coerceAtMost(maxShortRest)
+    val previousBalance = shortRestMs
+    shortRestMs = (shortRestMs + restEarned)
+        .coerceAtMost(maxShortRest)
 
             if (shortRestMs > previousBalance) {
                 sendNotification(
                     "짧은 휴식 적립!",
-                    "휴식 시간이 3분 추가되었어."
+                    "휴식 시간이 ${breakMinutes}분 추가되었어."
                 )
             }
         }
@@ -470,12 +463,13 @@ class MainActivity : Activity() {
         focusTotalMs += elapsed
         focusProgressMs += elapsed
 
-        val interval = 10 * 60 * 1000L
+        val interval = focusMinutes * 60 * 1000L
         val earned = focusProgressMs / interval
         val previousEarned = oldProgress / interval
 
         if (earned > previousEarned) {
-            val added = (earned - previousEarned) * 3 * 60 * 1000L
+            val added = (earned - previousEarned) *
+    breakMinutes * 60 * 1000L
             val before = shortRestMs
 
             shortRestMs = (shortRestMs + added)
@@ -724,6 +718,7 @@ class MainActivity : Activity() {
             setPadding(30, 20, 30, 0)
             addView(longInput)
         }
+
 
         AlertDialog.Builder(this)
             .setTitle("시간 설정")
