@@ -1,4 +1,3 @@
-
 package com.focusgate.app
 
 import android.accessibilityservice.AccessibilityService
@@ -31,6 +30,7 @@ class FocusAccessibilityService : AccessibilityService() {
         if (!selectedApps.contains(openedPackage)) return
 
         val isFocus = prefs.getBoolean("is_focus", true)
+
         val autoLinkMode = prefs.getString(
             "auto_link_mode",
             "always"
@@ -69,28 +69,33 @@ class FocusAccessibilityService : AccessibilityService() {
         lastLaunchTime = now
 
         try {
-    try {
-    val prefs = getSharedPreferences("FOCUS_GATE", MODE_PRIVATE)
-
-    val alreadyRunning = prefs.getBoolean("timer_running", false)
-
-    if (!alreadyRunning) {
-        val remaining = prefs.getLong("remaining_time", 25 * 60_000L)
-
-        prefs.edit()
-            .putLong(
-                "timer_end_time",
-                System.currentTimeMillis() + remaining
+            val alreadyRunning = prefs.getBoolean(
+                "timer_running",
+                false
             )
-            .putBoolean("timer_running", true)
-            .apply()
+
+            if (!alreadyRunning) {
+                val remaining = prefs.getLong(
+                    "remaining_time",
+                    25 * 60_000L
+                )
+
+                prefs.edit()
+                    .putLong(
+                        "timer_end_time",
+                        System.currentTimeMillis() + remaining
+                    )
+                    .putBoolean("timer_running", true)
+                    .apply()
+            }
+
+            startActivity(launchIntent)
+
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
-    startActivity(launchIntent)
-} catch (e: Exception) {
-    e.printStackTrace()
-    }
-    
-        override fun onInterrupt() {
+    override fun onInterrupt() {
     }
 }
