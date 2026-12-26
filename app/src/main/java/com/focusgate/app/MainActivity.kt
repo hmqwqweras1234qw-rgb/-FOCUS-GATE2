@@ -243,16 +243,16 @@ private fun styleInput(input: EditText) {
         updateTimerText(timerDisplay)
         rootLayout.addView(timerDisplay)
 
-        addButton(
+                addButton(
             if (isRunning) "일시정지" else "시작"
         ) {
-            if (isRunning) 
+            if (isRunning) {
                 pauseCountdown()
             } else {
                 startCountdown()
             }
             showHome()
-        }
+                }
 
         addButton("설정") {
             showSettings()
