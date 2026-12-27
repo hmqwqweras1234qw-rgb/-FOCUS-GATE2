@@ -318,6 +318,68 @@ private var linkWebView: WebView? = null
         input.setPadding(24, 18, 24, 18)
     }
 
+    
+private fun showSharedLinkPage(url: String) {
+    val uri = Uri.parse(url)
+    val allowedHost = uri.host
+
+    if (uri.scheme !in listOf("http", "https") ||
+        allowedHost.isNullOrBlank()
+    ) {
+        Toast.makeText(this, "올바르지 않은 링크야.", Toast.LENGTH_SHORT).show()
+        return
+    }
+
+    resetScreen()
+    addTitle("공유받은 링크")
+
+    val webView = WebView(this)
+    linkWebView = webView
+
+    webView.settings.javaScriptEnabled = true
+
+    webView.webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            request: WebResourceRequest
+        ): Boolean {
+            val nextUri = request.url
+
+            return nextUri.scheme !in listOf("http", "https") ||
+                !nextUri.host.equals(allowedHost, ignoreCase = true)
+        }
+
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            url: String
+        ): Boolean {
+            val nextUri = Uri.parse(url)
+
+            return nextUri.scheme !in listOf("http", "https") ||
+                !nextUri.host.equals(allowedHost, ignoreCase = true)
+        }
+    }
+
+    rootLayout.addView(
+        webView,
+        LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            0,
+            1f
+        )
+    )
+
+    webView.loadUrl(url)
+
+    addButton("링크 닫기") {
+        webView.stopLoading()
+        webView.destroy()
+        linkWebView = null
+        showHome()
+    }
+}
+
+
     private fun showHome() {
         resetScreen()
 
