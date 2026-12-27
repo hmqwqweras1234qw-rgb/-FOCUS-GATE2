@@ -24,8 +24,26 @@ class FocusAccessibilityService : AccessibilityService() {
 
         val prefs = getSharedPreferences("FOCUS_GATE", MODE_PRIVATE)
 
-        // 휴식 중에는 자동 연결하지 않음
+        // 일반 휴식 중에는 자동 연결하지 않음
         if (prefs.getBoolean("rest_active", false)) return
+
+        // 긴 휴식 중인지 확인
+        val longRestActive = prefs.getBoolean("long_rest_active", false)
+        val longRestEndTime = prefs.getLong("long_rest_end_time", 0L)
+        val now = System.currentTimeMillis()
+
+        if (longRestActive) {
+            if (now < longRestEndTime) {
+                // 긴 휴식 시간이 남아 있으면 제한 앱 자유 사용
+                return
+            } else {
+                // 긴 휴식 시간이 끝났으면 상태 초기화
+                prefs.edit()
+                    .putBoolean("long_rest_active", false)
+                    .putLong("long_rest_end_time", 0L)
+                    .apply()
+            }
+        }
 
         // 자동 연결 설정 확인
         val autoLinkMode = prefs.getString(
@@ -61,8 +79,6 @@ class FocusAccessibilityService : AccessibilityService() {
         val targetPackage = linkedApps.firstOrNull() ?: return
 
         // 중복 실행 방지
-        val now = System.currentTimeMillis()
-
         if (
             lastBlockedPackage == openedPackage &&
             now - lastLaunchTime < 2000L
