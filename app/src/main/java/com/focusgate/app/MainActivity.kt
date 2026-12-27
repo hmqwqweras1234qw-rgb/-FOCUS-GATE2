@@ -736,6 +736,7 @@ longRestUnlockHours = prefs.getInt("long_rest_unlock_hours", 5)
     }
 
 
+
 private fun showTimeSettings() {
     val focusInput = EditText(this).apply {
         hint = "집중시간 (분)"
@@ -755,9 +756,16 @@ private fun showTimeSettings() {
         setText(longRestMinutes.toString())
     }
 
+    val unlockInput = EditText(this).apply {
+        hint = "장시간 휴식 해금 기준 (시간)"
+        inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        setText(longRestUnlockHours.toString())
+    }
+
     styleInput(focusInput)
     styleInput(breakInput)
     styleInput(longInput)
+    styleInput(unlockInput)
 
     val container = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -765,6 +773,7 @@ private fun showTimeSettings() {
         addView(focusInput)
         addView(breakInput)
         addView(longInput)
+        addView(unlockInput)
     }
 
     AlertDialog.Builder(this)
@@ -780,12 +789,16 @@ private fun showTimeSettings() {
             longRestMinutes = longInput.text.toString()
                 .toIntOrNull()?.coerceIn(1, 300) ?: 30
 
+            longRestUnlockHours = unlockInput.text.toString()
+                .toIntOrNull()?.coerceIn(1, 24) ?: 5
+
             saveSettings()
             showSettings()
         }
         .setNegativeButton("취소", null)
         .show()
 }
+
 
 
     private fun showAutoLinkModeSettings() {
