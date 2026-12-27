@@ -61,34 +61,41 @@ class MainActivity : Activity() {
     private var timerEndTime = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    super.onCreate(savedInstanceState)
 
-        loadSettings()
+    loadSettings()
 
-        rootLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24, 30, 24, 24)
-            setBackgroundColor(navy)
+    rootLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(24, 30, 24, 24)
+        setBackgroundColor(navy)
+    }
+
+    setContentView(rootLayout)
+
+    checkDailyReset()
+
+    if (isRunning && timerEndTime > System.currentTimeMillis()) {
+        remainingTime = timerEndTime - System.currentTimeMillis()
+
+        // 이미 저장된 실행 상태를 해제한 뒤 타이머 재시작
+        isRunning = false
+        startTimer()
+
+    } else if (isRunning) {
+        isRunning = false
+        timerEndTime = 0L
+
+        remainingTime = if (isFocus) {
+            focusMinutes * 60_000L
+        } else {
+            breakMinutes * 60_000L
         }
 
-        setContentView(rootLayout)
+        saveTimerState()
+    }
 
-        checkDailyReset()
-
-        if (isRunning && timerEndTime > System.currentTimeMillis()) {
-            remainingTime = timerEndTime - System.currentTimeMillis()
-            startTimer()
-        } else if (isRunning) {
-            isRunning = false
-            remainingTime = if (isFocus) {
-                focusMinutes * 60_000L
-            } else {
-                breakMinutes * 60_000L
-            }
-            saveTimerState()
-        }
-
-        showHome()
+    showHome()
     }
     private val resetHandler = android.os.Handler(
     android.os.Looper.getMainLooper()
@@ -113,41 +120,53 @@ override fun onPause() {
 }
 
     private fun loadSettings() {
-        focusMinutes = prefs.getInt("focus_minutes", 25)
-        breakMinutes = prefs.getInt("break_minutes", 5)
+    focusMinutes = prefs.getInt("focus_minutes", 25)
+    breakMinutes = prefs.getInt("break_minutes", 5)
 
-        remainingTime = prefs.getLong(
-            "remaining_time",
-            focusMinutes * 60_000L
-        )
+    remainingTime = prefs.getLong(
+        "remaining_time",
+        focusMinutes * 60_000L
+    )
 
-        isRunning = prefs.getBoolean("timer_running", false)
-        isFocus = prefs.getBoolean("is_focus", true)
+    isRunning = prefs.getBoolean("timer_running", false)
+    isFocus = prefs.getBoolean("is_focus", true)
 
-        focusTotalMs = prefs.getLong("focus_total_ms", 0L)
-        longRestUnlocked = prefs.getBoolean("long_rest_unlocked", false)
-        longRestMinutes = prefs.getInt("long_rest_minutes", 30)
-        longRestThresholdHours = prefs.getInt("long_rest_threshold_hours", 3)
+    // 실행 중이던 타이머의 종료 시각 불러오기
+    timerEndTime = prefs.getLong("timer_end_time", 0L)
 
-        resetHour = prefs.getInt("reset_hour", 0)
-        resetMinute = prefs.getInt("reset_minute", 0)
-        lastResetDate = prefs.getString("last_reset_date", "") ?: ""
+    focusTotalMs = prefs.getLong("focus_total_ms", 0L)
+    longRestUnlocked = prefs.getBoolean("long_rest_unlocked", false)
+    longRestMinutes = prefs.getInt("long_rest_minutes", 30)
+    longRestThresholdHours = prefs.getInt("long_rest_threshold_hours", 3)
 
-        currentMode = prefs.getString("current_mode", "기본 모드") ?: "기본 모드"
-        autoLinkMode = prefs.getString("auto_link_mode", "always") ?: "always"
+    resetHour = prefs.getInt("reset_hour", 0)
+    resetMinute = prefs.getInt("reset_minute", 0)
+    lastResetDate = prefs.getString("last_reset_date", "") ?: ""
 
-        selectedApps.clear()
-        selectedApps.addAll(
-            prefs.getStringSet("selected_apps", emptySet()) ?: emptySet()
-        )
+    currentMode = prefs.getString(
+        "current_mode",
+        "기본 모드"
+    ) ?: "기본 모드"
 
-        linkedApps.clear()
-        for (source in selectedApps) {
-            val target = prefs.getString("linked_$source", null)
-            if (!target.isNullOrBlank()) {
-                linkedApps[source] = target
-            }
+    autoLinkMode = prefs.getString(
+        "auto_link_mode",
+        "always"
+    ) ?: "always"
+
+    selectedApps.clear()
+    selectedApps.addAll(
+        prefs.getStringSet("selected_apps", emptySet()) ?: emptySet()
+    )
+
+    linkedApps.clear()
+
+    for (source in selectedApps) {
+        val target = prefs.getString("linked_$source", null)
+
+        if (!target.isNullOrBlank()) {
+            linkedApps[source] = target
         }
+    }
     }
 
     private fun showHome() {
