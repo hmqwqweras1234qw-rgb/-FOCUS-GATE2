@@ -19,36 +19,50 @@ class FocusAccessibilityService : AccessibilityService() {
 
         val openedPackage = event.packageName?.toString() ?: return
 
-        // FOCUS GATE 자체가 열린 경우 무시
         if (openedPackage == packageName) return
 
         val prefs = getSharedPreferences("FOCUS_GATE", MODE_PRIVATE)
-
-        // 일반 휴식 중에는 자동 연결하지 않음
-        if (prefs.getBoolean("rest_active", false)) return
-
-        // 긴 휴식 중인지 확인
-        val longRestActive = prefs.getBoolean("long_rest_active", false)
-        val longRestEndTime = prefs.getLong("long_rest_end_time", 0L)
         val now = System.currentTimeMillis()
 
-        if (longRestActive) {
-            if (now < longRestEndTime) {
-                // 긴 휴식 시간이 남아 있으면 제한 앱 자유 사용
-                return
-            } else {
-                // 긴 휴식 시간이 끝났으면 상태 초기화
-                prefs.edit()
-                    .putBoolean("long_rest_active", false)
-                    .putLong("long_rest_end_time", 0L)
-                    .apply()
-            }
+        // 일반 휴식 중에는 제한하지 않음
+        if (prefs.getBoolean("rest_active", false)) return
+
+        // 긴 휴식 확인
+        if (prefs.getBoolean("long_rest_active", false)) {
+            val endTime = prefs.getLong("long_rest_end_time", 0L)
+
+            if (now < endTime) return
+
+            prefs.edit()
+                .putBoolean("long_rest_active", false)
+                .putLong("long_rest_end_time", 0L)
+                .apply()
         }
 
-        // 자동 연결 설정 확인
+        // 링크를 통해 임시 허용된 앱 확인
+        val allowedPackage = prefs.getString(
+            "link_allowed_package", ""
+        ) ?: ""
+
+        val allowedUntil = prefs.getLong(
+            "link_allowed_until", 0L
+        )
+
+        if (allowedPackage == openedPackage && now < allowedUntil) {
+            return
+        }
+
+        // 임시 허용 시간 만료
+        if (allowedPackage.isNotEmpty() && now >= allowedUntil) {
+            prefs.edit()
+                .remove("link_allowed_package")
+                .putLong("link_allowed_until", 0L)
+                .apply()
+        }
+
+        // 자동 연결 설정
         val autoLinkMode = prefs.getString(
-            "auto_link_mode",
-            "always"
+            "auto_link_mode", "always"
         ) ?: "always"
 
         val isFocus = prefs.getBoolean("is_focus", true)
@@ -56,24 +70,21 @@ class FocusAccessibilityService : AccessibilityService() {
         val shouldActivate = when (autoLinkMode) {
             "always" -> true
             "focus" -> isFocus
-            "off" -> false
             else -> false
         }
 
         if (!shouldActivate) return
 
-        // 제한할 앱 목록 확인
+        // 제한 앱 확인
         val selectedApps = prefs.getStringSet(
-            "selected_apps",
-            emptySet()
+            "selected_apps", emptySet()
         ) ?: emptySet()
 
         if (!selectedApps.contains(openedPackage)) return
 
-        // 해당 앱에 연결된 앱 확인
+        // 연결 앱 확인
         val linkedApps = prefs.getStringSet(
-            "linked_$openedPackage",
-            emptySet()
+            "linked_$openedPackage", emptySet()
         ) ?: emptySet()
 
         val targetPackage = linkedApps.firstOrNull() ?: return
@@ -89,7 +100,6 @@ class FocusAccessibilityService : AccessibilityService() {
         lastBlockedPackage = openedPackage
         lastLaunchTime = now
 
-        // 집중 타이머 시작 상태 저장
         prefs.edit()
             .putBoolean("timer_running", true)
             .putBoolean("is_focus", true)
@@ -97,7 +107,6 @@ class FocusAccessibilityService : AccessibilityService() {
             .putBoolean("rest_active", false)
             .apply()
 
-        // FOCUS GATE를 열어 타이머 시작
         val launchIntent = Intent(
             this,
             MainActivity::class.java
@@ -106,7 +115,6 @@ class FocusAccessibilityService : AccessibilityService() {
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TASK
             )
-
             putExtra("launch_target", targetPackage)
         }
 
