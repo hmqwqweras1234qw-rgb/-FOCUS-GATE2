@@ -571,24 +571,29 @@ private fun startFocusTick() {
         }.start()
     }
 
-        private fun finishRest() {
-        timer?.cancel()
-        timer = null
+        
+private fun finishRest() {
+    timer?.cancel()
+    timer = null
 
-        isRest = false
-        restActive = false
-        isRunning = false
-        remainingTime = focusProgressMs
+    isRest = false
+    restActive = false
+    isRunning = true
 
-        saveTimerState()
+    remainingTime = focusProgressMs
+    lastTickTime = System.currentTimeMillis()
 
-        sendNotification(
-            "휴식 종료!",
-            "다시 집중할 시간이야."
-        )
+    saveTimerState()
 
-        showHome()
-    }    
+    sendNotification(
+        "휴식 종료!",
+        "다시 집중할 시간이야."
+    )
+
+    showHome()
+    startFocusTick()
+}
+
 
 
     private fun saveFocusData() {
