@@ -476,47 +476,20 @@ private fun startFocusTick() {
 }
 
 
-    private fun accrueFocusTime(elapsed: Long) {
-        val oldProgress = focusProgressMs
+    val unlockTime = longRestUnlockHours * 60 * 60 * 1000L
 
-        focusTotalMs += elapsed
-        focusProgressMs += elapsed
+if (!longRestUnlocked && focusTotalMs >= unlockTime) {
+    longRestUnlocked = true
 
-        val interval = focusMinutes * 60 * 1000L
-        val earned = focusProgressMs / interval
-        val previousEarned = oldProgress / interval
+    prefs.edit()
+        .putBoolean("long_rest_unlocked", true)
+        .apply()
 
-        if (earned > previousEarned) {
-            val added = (earned - previousEarned) *
-    breakMinutes * 60 * 1000L
-            val before = shortRestMs
-
-            shortRestMs = (shortRestMs + added)
-                .coerceAtMost(30 * 60 * 1000L)
-
-            if (shortRestMs > before) {
-                sendNotification(
-                    "짧은 휴식 적립!",
-                    "휴식 시간이 ${shortRestMs / 60000L}분 쌓였어."
-                )
-            }
-        }
-
-        focusProgressMs %= interval
-
-        val fiveHours = 5 * 60 * 60 * 1000L
-
-        if (!longRestUnlocked && focusTotalMs >= fiveHours) {
-            longRestUnlocked = true
-
-            sendNotification(
-                "장시간 휴식 해금!",
-                "5시간 집중을 달성했어. 장시간 휴식을 사용할 수 있어!"
-            )
-        }
-
-        saveFocusData()
-    }
+    sendNotification(
+        "장시간 휴식 해금!",
+        "${longRestUnlockHours}시간 집중을 달성했어. 장시간 휴식을 사용할 수 있어!"
+    )
+}
 
     private fun startRest(isLong: Boolean) {
         if (isRunning) {
@@ -611,7 +584,8 @@ private fun finishRest() {
         focusMinutes = prefs.getInt("focus_minutes", 25)
         breakMinutes = prefs.getInt("break_minutes", 5)
         longRestMinutes = prefs.getInt("long_rest_minutes", 30)
-
+        longRestUnlocked = prefs.getBoolean("long_rest_unlocked", false)
+        
         autoLinkMode = prefs.getString(
             "auto_link_mode",
             "always"
@@ -636,15 +610,16 @@ private fun finishRest() {
     }
 
     private fun saveSettings() {
-        prefs.edit()
-            .putInt("focus_minutes", focusMinutes)
-            .putInt("break_minutes", breakMinutes)
-            .putInt("long_rest_minutes", longRestMinutes)
-            .putString("auto_link_mode", autoLinkMode)
-            .putString("current_mode", currentMode)
-            .putStringSet("selected_apps", selectedApps.toSet())
-            .putStringSet("custom_modes", customModes.toSet())
-            .apply()
+    prefs.edit()
+        .putInt("focus_minutes", focusMinutes)
+        .putInt("break_minutes", breakMinutes)
+        .putInt("long_rest_minutes", longRestMinutes)
+        .putInt("long_rest_unlock_hours", longRestUnlockHours)
+        .putString("auto_link_mode", autoLinkMode)
+        .putString("current_mode", currentMode)
+        .putStringSet("selected_apps", selectedApps.toSet())
+        .putStringSet("custom_modes", customModes.toSet())
+        .apply()
     }
 
     private fun loadLinkedApps() {
