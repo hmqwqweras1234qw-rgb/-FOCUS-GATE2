@@ -40,6 +40,7 @@ class MainActivity : Activity() {
     private var focusMinutes = 10
 private var breakMinutes = 3
 private var longRestMinutes = 30
+    private var longRestUnlockHours = 5
     
     private var currentMode = "기본 모드"
     private var autoLinkMode = "always"
@@ -456,7 +457,6 @@ private fun startFocusTick() {
             lastTickTime = now
             accrueFocusTime(elapsed)
 
-            // 휴식시간이 적립되면 자동으로 휴식 시작
             if (shortRestMs >= 60_000L) {
                 sendNotification(
                     "집중 완료!",
@@ -469,27 +469,59 @@ private fun startFocusTick() {
 
             updateTimerText()
             saveTimerState()
-
             startFocusTick()
         }
     }.start()
 }
 
+private fun accrueFocusTime(elapsed: Long) {
+    val oldProgress = focusProgressMs
 
-    val unlockTime = longRestUnlockHours * 60 * 60 * 1000L
+    focusTotalMs += elapsed
+    focusProgressMs += elapsed
 
-if (!longRestUnlocked && focusTotalMs >= unlockTime) {
-    longRestUnlocked = true
+    val interval = focusMinutes * 60 * 1000L
+    val earned = focusProgressMs / interval
+    val previousEarned = oldProgress / interval
 
-    prefs.edit()
-        .putBoolean("long_rest_unlocked", true)
-        .apply()
+    if (earned > previousEarned) {
+        val added = (earned - previousEarned) *
+            breakMinutes * 60 * 1000L
 
-    sendNotification(
-        "장시간 휴식 해금!",
-        "${longRestUnlockHours}시간 집중을 달성했어. 장시간 휴식을 사용할 수 있어!"
-    )
+        val before = shortRestMs
+
+        shortRestMs = (shortRestMs + added)
+            .coerceAtMost(30 * 60 * 1000L)
+
+        if (shortRestMs > before) {
+            sendNotification(
+                "짧은 휴식 적립!",
+                "휴식 시간이 ${shortRestMs / 60000L}분 쌓였어."
+            )
+        }
+    }
+
+    focusProgressMs %= interval
+
+    val unlockTime =
+        longRestUnlockHours * 60 * 60 * 1000L
+
+    if (!longRestUnlocked && focusTotalMs >= unlockTime) {
+        longRestUnlocked = true
+
+        prefs.edit()
+            .putBoolean("long_rest_unlocked", true)
+            .apply()
+
+        sendNotification(
+            "장시간 휴식 해금!",
+            "${longRestUnlockHours}시간 집중을 달성했어. 장시간 휴식을 사용할 수 있어!"
+        )
+    }
+
+    saveFocusData()
 }
+
 
     private fun startRest(isLong: Boolean) {
         if (isRunning) {
@@ -582,9 +614,9 @@ private fun finishRest() {
 
     private fun loadSettings() {
         focusMinutes = prefs.getInt("focus_minutes", 25)
-        breakMinutes = prefs.getInt("break_minutes", 5)
-        longRestMinutes = prefs.getInt("long_rest_minutes", 30)
-        longRestUnlocked = prefs.getBoolean("long_rest_unlocked", false)
+breakMinutes = prefs.getInt("break_minutes", 5)
+longRestMinutes = prefs.getInt("long_rest_minutes", 30)
+longRestUnlockHours = prefs.getInt("long_rest_unlock_hours", 5)
         
         autoLinkMode = prefs.getString(
             "auto_link_mode",
