@@ -4,22 +4,21 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.TimePickerDialog
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
 import android.os.CountDownTimer
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 
 class MainActivity : Activity() {
@@ -47,6 +46,9 @@ class MainActivity : Activity() {
     private var longRestMinutes = 30
     private var longRestThresholdHours = 3
 
+    private var longRestActive = false
+    private var longRestEndTime = 0L
+
     private var resetHour = 0
     private var resetMinute = 0
     private var lastResetDate = ""
@@ -56,117 +58,126 @@ class MainActivity : Activity() {
 
     private val selectedApps = mutableSetOf<String>()
     private val linkedApps = mutableMapOf<String, String>()
-    private val customModes = mutableMapOf<String, Pair<Int, Int>>()
 
     private var timerEndTime = 0L
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
+    private val resetHandler = Handler(Looper.getMainLooper())
 
-    loadSettings()
-
-    rootLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(24, 30, 24, 24)
-        setBackgroundColor(navy)
+    private val resetChecker = object : Runnable {
+        override fun run() {
+            checkDailyReset()
+            checkLongRestExpiration()
+            resetHandler.postDelayed(this, 1000L)
+        }
     }
 
-    setContentView(rootLayout)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
 
-    checkDailyReset()
+        loadSettings()
 
-    if (isRunning && timerEndTime > System.currentTimeMillis()) {
-        remainingTime = timerEndTime - System.currentTimeMillis()
-
-        // 이미 저장된 실행 상태를 해제한 뒤 타이머 재시작
-        isRunning = false
-        startTimer()
-
-    } else if (isRunning) {
-        isRunning = false
-        timerEndTime = 0L
-
-        remainingTime = if (isFocus) {
-            focusMinutes * 60_000L
-        } else {
-            breakMinutes * 60_000L
+        rootLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 30, 24, 24)
+            setBackgroundColor(navy)
         }
 
-        saveTimerState()
-    }
+        setContentView(rootLayout)
 
-    showHome()
-    }
-    private val resetHandler = android.os.Handler(
-    android.os.Looper.getMainLooper()
-)
-
-private val resetChecker = object : Runnable {
-    override fun run() {
         checkDailyReset()
-        resetHandler.postDelayed(this, 1000L)
+
+        if (longRestActive) {
+            val left = longRestEndTime - System.currentTimeMillis()
+
+            if (left > 0L) {
+                remainingTime = left
+                isRunning = false
+                startLongRestTimer()
+            } else {
+                endLongRest()
+            }
+        } else if (isRunning && timerEndTime > System.currentTimeMillis()) {
+            remainingTime = timerEndTime - System.currentTimeMillis()
+            isRunning = false
+            startTimer()
+        } else if (isRunning) {
+            isRunning = false
+            timerEndTime = 0L
+
+            remainingTime = if (isFocus) {
+                focusMinutes * 60_000L
+            } else {
+                breakMinutes * 60_000L
+            }
+
+            saveTimerState()
+        }
+
+        showHome()
     }
-}
 
-override fun onResume() {
-    super.onResume()
-    resetHandler.removeCallbacks(resetChecker)
-    resetHandler.post(resetChecker)
-}
+    override fun onResume() {
+        super.onResume()
+        resetHandler.removeCallbacks(resetChecker)
+        resetHandler.post(resetChecker)
+    }
 
-override fun onPause() {
-    super.onPause()
-    resetHandler.removeCallbacks(resetChecker)
-}
+    override fun onPause() {
+        super.onPause()
+        resetHandler.removeCallbacks(resetChecker)
+    }
 
     private fun loadSettings() {
-    focusMinutes = prefs.getInt("focus_minutes", 25)
-    breakMinutes = prefs.getInt("break_minutes", 5)
+        focusMinutes = prefs.getInt("focus_minutes", 25)
+        breakMinutes = prefs.getInt("break_minutes", 5)
 
-    remainingTime = prefs.getLong(
-        "remaining_time",
-        focusMinutes * 60_000L
-    )
+        remainingTime = prefs.getLong(
+            "remaining_time",
+            focusMinutes * 60_000L
+        )
 
-    isRunning = prefs.getBoolean("timer_running", false)
-    isFocus = prefs.getBoolean("is_focus", true)
+        isRunning = prefs.getBoolean("timer_running", false)
+        isFocus = prefs.getBoolean("is_focus", true)
 
-    // 실행 중이던 타이머의 종료 시각 불러오기
-    timerEndTime = prefs.getLong("timer_end_time", 0L)
+        timerEndTime = prefs.getLong("timer_end_time", 0L)
 
-    focusTotalMs = prefs.getLong("focus_total_ms", 0L)
-    longRestUnlocked = prefs.getBoolean("long_rest_unlocked", false)
-    longRestMinutes = prefs.getInt("long_rest_minutes", 30)
-    longRestThresholdHours = prefs.getInt("long_rest_threshold_hours", 3)
+        focusTotalMs = prefs.getLong("focus_total_ms", 0L)
+        longRestUnlocked = prefs.getBoolean("long_rest_unlocked", false)
+        longRestMinutes = prefs.getInt("long_rest_minutes", 30)
+        longRestThresholdHours =
+            prefs.getInt("long_rest_threshold_hours", 3)
 
-    resetHour = prefs.getInt("reset_hour", 0)
-    resetMinute = prefs.getInt("reset_minute", 0)
-    lastResetDate = prefs.getString("last_reset_date", "") ?: ""
+        longRestActive = prefs.getBoolean("long_rest_active", false)
+        longRestEndTime = prefs.getLong("long_rest_end_time", 0L)
 
-    currentMode = prefs.getString(
-        "current_mode",
-        "기본 모드"
-    ) ?: "기본 모드"
+        resetHour = prefs.getInt("reset_hour", 0)
+        resetMinute = prefs.getInt("reset_minute", 0)
+        lastResetDate = prefs.getString("last_reset_date", "") ?: ""
 
-    autoLinkMode = prefs.getString(
-        "auto_link_mode",
-        "always"
-    ) ?: "always"
+        currentMode = prefs.getString(
+            "current_mode",
+            "기본 모드"
+        ) ?: "기본 모드"
 
-    selectedApps.clear()
-    selectedApps.addAll(
-        prefs.getStringSet("selected_apps", emptySet()) ?: emptySet()
-    )
+        autoLinkMode = prefs.getString(
+            "auto_link_mode",
+            "always"
+        ) ?: "always"
 
-    linkedApps.clear()
+        selectedApps.clear()
+        selectedApps.addAll(
+            prefs.getStringSet("selected_apps", emptySet()) ?: emptySet()
+        )
 
-    for (source in selectedApps) {
-        val target = prefs.getString("linked_$source", null)
+        linkedApps.clear()
 
-        if (!target.isNullOrBlank()) {
-            linkedApps[source] = target
+        for (source in selectedApps) {
+            val target = prefs.getString("linked_$source", null)
+
+            if (!target.isNullOrBlank()) {
+                linkedApps[source] = target
+            }
         }
-    }
     }
 
     private fun showHome() {
@@ -176,7 +187,7 @@ override fun onPause() {
         title.gravity = Gravity.CENTER
         rootLayout.addView(title)
 
-        addSpace(rootLayout, 35)
+        addSpace(rootLayout, 30)
 
         val modeText = makeText(currentMode, 16f, white)
         modeText.gravity = Gravity.CENTER
@@ -184,7 +195,12 @@ override fun onPause() {
 
         addSpace(rootLayout, 25)
 
-        val status = if (isFocus) "집중 시간" else "휴식 시간"
+        val status = when {
+            longRestActive -> "긴 휴식 중"
+            isFocus -> "집중 시간"
+            else -> "휴식 시간"
+        }
+
         val statusText = makeText(status, 22f, sky)
         statusText.gravity = Gravity.CENTER
         rootLayout.addView(statusText)
@@ -197,19 +213,29 @@ override fun onPause() {
 
         addSpace(rootLayout, 30)
 
-        val startButton = makeButton(
-            if (isRunning) "일시정지" else "시작"
-        )
+        if (longRestActive) {
+            val restText = makeText(
+                "제한 앱 자유 사용 가능",
+                15f,
+                sky
+            )
+            restText.gravity = Gravity.CENTER
+            rootLayout.addView(restText)
+        } else {
+            val startButton = makeButton(
+                if (isRunning) "일시정지" else "시작"
+            )
 
-        startButton.setOnClickListener {
-            if (isRunning) {
-                pauseTimer()
-            } else {
-                startTimer()
+            startButton.setOnClickListener {
+                if (isRunning) {
+                    pauseTimer()
+                } else {
+                    startTimer()
+                }
             }
-            showHome()
+
+            rootLayout.addView(startButton)
         }
-        rootLayout.addView(startButton)
 
         addSpace(rootLayout, 15)
 
@@ -230,9 +256,21 @@ override fun onPause() {
         rootLayout.addView(totalText)
 
         if (longRestUnlocked) {
-            val unlockText = makeText("긴 휴식 사용 가능!", 15f, sky)
+            val unlockText = makeText(
+                "긴 휴식 사용 가능!",
+                15f,
+                sky
+            )
             unlockText.gravity = Gravity.CENTER
             rootLayout.addView(unlockText)
+
+            addSpace(rootLayout, 10)
+
+            val useButton = makeButton("긴 휴식 사용하기")
+            useButton.setOnClickListener {
+                useLongRest()
+            }
+            rootLayout.addView(useButton)
         }
     }
 
@@ -265,10 +303,7 @@ override fun onPause() {
         height: Int
     ) {
         layout.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                1,
-                height
-            )
+            layoutParams = LinearLayout.LayoutParams(1, height)
         })
     }
 
@@ -298,12 +333,13 @@ override fun onPause() {
 
     private fun formatResetTime(): String {
         val amPm = if (resetHour < 12) "오전" else "오후"
+
         val hour = when (resetHour % 12) {
             0 -> 12
             else -> resetHour % 12
         }
 
-        return "$amPm ${hour}:${String.format("%02d", resetMinute)}"
+        return "$amPm $hour:${String.format("%02d", resetMinute)}"
     }
 
     private fun saveTimerState() {
@@ -320,8 +356,10 @@ override fun onPause() {
             .putLong("focus_total_ms", focusTotalMs)
             .putBoolean("long_rest_unlocked", longRestUnlocked)
             .apply()
-    }    private fun startTimer() {
-        if (isRunning) return
+    }
+
+    private fun startTimer() {
+        if (isRunning || longRestActive) return
 
         if (remainingTime <= 0L) {
             remainingTime = if (isFocus) {
@@ -336,6 +374,7 @@ override fun onPause() {
         saveTimerState()
 
         timer?.cancel()
+
         timer = object : CountDownTimer(remainingTime, 1000L) {
 
             override fun onTick(millisUntilFinished: Long) {
@@ -362,6 +401,7 @@ override fun onPause() {
                 if (isFocus) {
                     isFocus = false
                     remainingTime = breakMinutes * 60_000L
+
                     Toast.makeText(
                         this@MainActivity,
                         "집중 완료! 휴식 시간이야.",
@@ -370,6 +410,7 @@ override fun onPause() {
                 } else {
                     isFocus = true
                     remainingTime = focusMinutes * 60_000L
+
                     Toast.makeText(
                         this@MainActivity,
                         "휴식 완료! 다시 집중해 보자.",
@@ -387,6 +428,8 @@ override fun onPause() {
     }
 
     private fun pauseTimer() {
+        if (longRestActive) return
+
         timer?.cancel()
         timer = null
 
@@ -400,7 +443,7 @@ override fun onPause() {
 
     private fun checkLongRestUnlock() {
         val requiredTime =
-            longRestThresholdHours * 60L * 60L * 1000L
+            longRestThresholdHours.toLong() * 60L * 60L * 1000L
 
         if (!longRestUnlocked && focusTotalMs >= requiredTime) {
             longRestUnlocked = true
@@ -428,11 +471,19 @@ override fun onPause() {
         timer = null
 
         isRunning = false
-        isFocus = false
-        remainingTime = longRestMinutes * 60_000L
         timerEndTime = 0L
 
         longRestUnlocked = false
+        longRestActive = true
+
+        remainingTime = longRestMinutes.toLong() * 60_000L
+        longRestEndTime = System.currentTimeMillis() + remainingTime
+
+        prefs.edit()
+            .putBoolean("long_rest_active", true)
+            .putLong("long_rest_end_time", longRestEndTime)
+            .putBoolean("long_rest_unlocked", false)
+            .apply()
 
         saveFocusData()
         saveTimerState()
@@ -443,8 +494,78 @@ override fun onPause() {
             Toast.LENGTH_SHORT
         ).show()
 
-        startTimer()
-    }    private fun getResetCycleDate(): String {
+        startLongRestTimer()
+    }
+
+    private fun startLongRestTimer() {
+        timer?.cancel()
+
+        longRestActive = true
+        isRunning = false
+
+        remainingTime = (
+            longRestEndTime - System.currentTimeMillis()
+        ).coerceAtLeast(0L)
+
+        if (remainingTime <= 0L) {
+            endLongRest()
+            return
+        }
+
+        timer = object : CountDownTimer(remainingTime, 1000L) {
+
+            override fun onTick(millisUntilFinished: Long) {
+                remainingTime = millisUntilFinished
+                showHome()
+            }
+
+            override fun onFinish() {
+                timer = null
+                endLongRest()
+            }
+        }.start()
+
+        showHome()
+    }
+
+    private fun checkLongRestExpiration() {
+        if (
+            longRestActive &&
+            System.currentTimeMillis() >= longRestEndTime
+        ) {
+            endLongRest()
+        }
+    }
+
+    private fun endLongRest() {
+        timer?.cancel()
+        timer = null
+
+        longRestActive = false
+        longRestEndTime = 0L
+
+        remainingTime = focusMinutes * 60_000L
+        isFocus = true
+        isRunning = false
+        timerEndTime = 0L
+
+        prefs.edit()
+            .putBoolean("long_rest_active", false)
+            .putLong("long_rest_end_time", 0L)
+            .apply()
+
+        saveTimerState()
+
+        Toast.makeText(
+            this,
+            "긴 휴식이 끝났어. 다시 집중해 보자!",
+            Toast.LENGTH_LONG
+        ).show()
+
+        showHome()
+    }
+
+    private fun getResetCycleDate(): String {
         val calendar = Calendar.getInstance()
 
         val currentHour = calendar.get(Calendar.HOUR_OF_DAY)
@@ -452,7 +573,8 @@ override fun onPause() {
 
         val beforeResetTime =
             currentHour < resetHour ||
-            (currentHour == resetHour && currentMinute < resetMinute)
+                (currentHour == resetHour &&
+                    currentMinute < resetMinute)
 
         if (beforeResetTime) {
             calendar.add(Calendar.DAY_OF_MONTH, -1)
@@ -472,9 +594,11 @@ override fun onPause() {
 
         if (lastResetDate.isEmpty()) {
             lastResetDate = targetDate
+
             prefs.edit()
                 .putString("last_reset_date", targetDate)
                 .apply()
+
             return
         }
 
@@ -576,6 +700,7 @@ override fun onPause() {
         action: () -> Unit
     ) {
         val button = makeButton(label)
+
         button.setOnClickListener {
             action()
         }
@@ -619,18 +744,22 @@ override fun onPause() {
         AlertDialog.Builder(this)
             .setTitle("집중·휴식 시간 설정")
             .setItems(options) { _, which ->
+
                 showMinuteInput(
                     if (which == 0) "집중 시간(분)" else "휴식 시간(분)",
                     if (which == 0) focusMinutes else breakMinutes
                 ) { value ->
+
                     if (which == 0) {
                         focusMinutes = value
-                        if (isFocus && !isRunning) {
+
+                        if (isFocus && !isRunning && !longRestActive) {
                             remainingTime = focusMinutes * 60_000L
                         }
                     } else {
                         breakMinutes = value
-                        if (!isFocus && !isRunning) {
+
+                        if (!isFocus && !isRunning && !longRestActive) {
                             remainingTime = breakMinutes * 60_000L
                         }
                     }
@@ -654,6 +783,7 @@ override fun onPause() {
         AlertDialog.Builder(this)
             .setTitle("긴 휴식 설정")
             .setItems(options) { _, which ->
+
                 when (which) {
                     0 -> showMinuteInput(
                         "긴 휴식 해금 기준(시간)",
@@ -674,9 +804,7 @@ override fun onPause() {
                         showSettings()
                     }
 
-                    2 -> {
-                        useLongRest()
-                    }
+                    2 -> useLongRest()
                 }
             }
             .setNegativeButton("닫기", null)
@@ -689,7 +817,7 @@ override fun onPause() {
         onSaved: (Int) -> Unit
     ) {
         val input = EditText(this).apply {
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            inputType = InputType.TYPE_CLASS_NUMBER
             setText(currentValue.toString())
             setTextColor(Color.BLACK)
             setBackgroundColor(Color.WHITE)
@@ -700,6 +828,7 @@ override fun onPause() {
             .setTitle(title)
             .setView(input)
             .setPositiveButton("저장") { _, _ ->
+
                 val value = input.text.toString().toIntOrNull()
 
                 if (value == null || value <= 0) {
@@ -714,7 +843,9 @@ override fun onPause() {
             }
             .setNegativeButton("취소", null)
             .show()
-    }    private data class InstalledApp(
+    }
+
+    private data class InstalledApp(
         val label: String,
         val packageName: String
     )
@@ -747,18 +878,29 @@ override fun onPause() {
         val apps = getInstalledApps()
 
         if (apps.isEmpty()) {
-            Toast.makeText(this, "설치된 앱을 찾을 수 없어.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                this,
+                "설치된 앱을 찾을 수 없어.",
+                Toast.LENGTH_SHORT
+            ).show()
             return
         }
 
-        val labels = apps.map { it.label }.toTypedArray()
+        val labels = apps.map {
+            it.label
+        }.toTypedArray()
+
         val checked = BooleanArray(apps.size) {
             selectedApps.contains(apps[it].packageName)
         }
 
         AlertDialog.Builder(this)
             .setTitle("제한할 앱 선택")
-            .setMultiChoiceItems(labels, checked) { _, which, selected ->
+            .setMultiChoiceItems(
+                labels,
+                checked
+            ) { _, which, selected ->
+
                 val packageName = apps[which].packageName
 
                 if (selected) {
@@ -766,7 +908,10 @@ override fun onPause() {
                 } else {
                     selectedApps.remove(packageName)
                     linkedApps.remove(packageName)
-                    prefs.edit().remove("linked_$packageName").apply()
+
+                    prefs.edit()
+                        .remove("linked_$packageName")
+                        .apply()
                 }
             }
             .setPositiveButton("저장") { _, _ ->
@@ -787,7 +932,10 @@ override fun onPause() {
             return
         }
 
-        val apps = getInstalledApps().associateBy { it.packageName }
+        val apps = getInstalledApps().associateBy {
+            it.packageName
+        }
+
         val sources = selectedApps.toList()
 
         val labels = sources.map {
@@ -806,7 +954,10 @@ override fun onPause() {
     private fun showTargetAppSelection(source: String) {
         val apps = getInstalledApps()
 
-        val labels = apps.map { it.label }.toTypedArray()
+        val labels = apps.map {
+            it.label
+        }.toTypedArray()
+
         val currentTarget = linkedApps[source]
 
         val checkedIndex = apps.indexOfFirst {
@@ -819,6 +970,7 @@ override fun onPause() {
                 labels,
                 checkedIndex
             ) { dialog, which ->
+
                 linkedApps[source] = apps[which].packageName
                 saveSettings()
 
@@ -836,7 +988,9 @@ override fun onPause() {
     }
 
     private fun showSavedLinks() {
-        val apps = getInstalledApps().associateBy { it.packageName }
+        val apps = getInstalledApps().associateBy {
+            it.packageName
+        }
 
         val lines = selectedApps.map { source ->
             val sourceName = apps[source]?.label ?: source
@@ -865,12 +1019,17 @@ override fun onPause() {
             emptySet()
         ) ?: emptySet()
 
-        val modes = mutableListOf("기본 모드", "사용자 지정 모드 추가")
+        val modes = mutableListOf(
+            "기본 모드",
+            "사용자 지정 모드 추가"
+        )
+
         modes.addAll(savedModes.sorted())
 
         AlertDialog.Builder(this)
             .setTitle("모드 설정")
             .setItems(modes.toTypedArray()) { _, which ->
+
                 when (which) {
                     0 -> {
                         currentMode = "기본 모드"
@@ -885,8 +1044,14 @@ override fun onPause() {
                         val name = modes[which]
 
                         currentMode = name
-                        focusMinutes = prefs.getInt("mode_focus_$name", 25)
-                        breakMinutes = prefs.getInt("mode_break_$name", 5)
+                        focusMinutes = prefs.getInt(
+                            "mode_focus_$name",
+                            25
+                        )
+                        breakMinutes = prefs.getInt(
+                            "mode_break_$name",
+                            5
+                        )
 
                         updateTimerForNewMode()
                     }
@@ -905,14 +1070,14 @@ override fun onPause() {
 
         val focusInput = EditText(this).apply {
             hint = "집중 시간(분)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            inputType = InputType.TYPE_CLASS_NUMBER
             setText("25")
             setTextColor(Color.BLACK)
         }
 
         val breakInput = EditText(this).apply {
             hint = "휴식 시간(분)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            inputType = InputType.TYPE_CLASS_NUMBER
             setText("5")
             setTextColor(Color.BLACK)
         }
@@ -929,6 +1094,7 @@ override fun onPause() {
             .setTitle("사용자 지정 모드 만들기")
             .setView(layout)
             .setPositiveButton("저장") { _, _ ->
+
                 val name = nameInput.text.toString().trim()
                 val focus = focusInput.text.toString().toIntOrNull()
                 val rest = breakInput.text.toString().toIntOrNull()
@@ -1004,7 +1170,11 @@ override fun onPause() {
 
         AlertDialog.Builder(this)
             .setTitle("자동 연결 설정")
-            .setSingleChoiceItems(options, selected) { dialog, which ->
+            .setSingleChoiceItems(
+                options,
+                selected
+            ) { dialog, which ->
+
                 autoLinkMode = when (which) {
                     0 -> "always"
                     1 -> "focus"
@@ -1032,6 +1202,8 @@ override fun onPause() {
 
     override fun onDestroy() {
         super.onDestroy()
+
+        resetHandler.removeCallbacks(resetChecker)
 
         if (isFinishing) {
             saveSettings()
