@@ -284,6 +284,7 @@ if (longRestUnlocked) {
 } else {
     addText("장시간 휴식까지 ${formatTime(unlockRemaining)}")
 }
+        }
 
         addButton(
             if (isRunning) "일시정지" else "시작"
