@@ -1,3 +1,4 @@
+
 package com.focusgate.app
 
 import android.app.Activity
@@ -10,6 +11,8 @@ import android.app.TimePickerDialog
 import android.os.Build
 import android.os.Bundle
 import android.os.CountDownTimer
+import android.os.Handler
+import android.os.Looper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -68,6 +71,19 @@ class MainActivity : Activity() {
         val name: String,
         val packageName: String
     )
+
+    // 리셋 시간 자동 확인
+    private val resetHandler = Handler(Looper.getMainLooper())
+
+    private val resetChecker = object : Runnable {
+        override fun run() {
+            if (::prefs.isInitialized) {
+                checkDailyReset()
+            }
+
+            resetHandler.postDelayed(this, 15_000L)
+        }
+    }
 
     // 설정 불러오기
     private fun loadSettings() {
@@ -187,7 +203,15 @@ class MainActivity : Activity() {
 
         if (::prefs.isInitialized) {
             checkDailyReset()
+
+            resetHandler.removeCallbacks(resetChecker)
+            resetHandler.postDelayed(resetChecker, 15_000L)
         }
+    }
+
+    override fun onPause() {
+        resetHandler.removeCallbacks(resetChecker)
+        super.onPause()
     }
 
     private fun createRootLayout() {
@@ -720,8 +744,8 @@ class MainActivity : Activity() {
         }
     }
 
-    // 하루 기록 리셋
-    private fun checkDailyReset() {
+    // 현재 리셋 기준 날짜 계산
+    private fun getResetCycleDate(): String {
         val now = Calendar.getInstance()
 
         val resetToday = Calendar.getInstance().apply {
@@ -735,12 +759,17 @@ class MainActivity : Activity() {
             now.add(Calendar.DAY_OF_MONTH, -1)
         }
 
-        val targetDate = String.format(
+        return String.format(
             "%04d-%02d-%02d",
             now.get(Calendar.YEAR),
             now.get(Calendar.MONTH) + 1,
             now.get(Calendar.DAY_OF_MONTH)
         )
+    }
+
+    // 하루 기록 리셋
+    private fun checkDailyReset() {
+        val targetDate = getResetCycleDate()
 
         if (lastResetDate.isEmpty()) {
             lastResetDate = targetDate
@@ -762,6 +791,12 @@ class MainActivity : Activity() {
             prefs.edit()
                 .putString("last_reset_date", lastResetDate)
                 .apply()
+
+            if (::rootLayout.isInitialized) {
+                if (rootLayout.childCount > 0) {
+                    showHome()
+                }
+            }
         }
     }
 
@@ -841,6 +876,14 @@ class MainActivity : Activity() {
                 { _, hour, minute ->
                     resetHour = hour
                     resetMinute = minute
+
+                    // 변경한 리셋 시간 기준으로 현재 날짜 기록
+                    lastResetDate = getResetCycleDate()
+
+                    prefs.edit()
+                        .putString("last_reset_date", lastResetDate)
+                        .apply()
+
                     saveSettings()
                     checkDailyReset()
                     showResetTimeSettings()
@@ -1247,54 +1290,57 @@ class MainActivity : Activity() {
     }
 
     private fun showAutoLinkSettings() {
-    resetScreen()
-    addTitle("자동 연결 설정")
+        resetScreen()
+        addTitle("자동 연결 설정")
 
-    addText("현재 설정: ${
-        when (autoLinkMode) {
-            "always" -> "항상 활성화"
-            "focus" -> "집중 시간에만"
-            else -> "사용 안 함"
+        addText(
+            "현재 설정: ${
+                when (autoLinkMode) {
+                    "always" -> "항상 활성화"
+                    "focus" -> "집중 시간에만"
+                    else -> "사용 안 함"
+                }
+            }",
+            17f
+        )
+
+        addButton(
+            if (autoLinkMode == "always")
+                "✓ 항상 활성화"
+            else
+                "항상 활성화"
+        ) {
+            autoLinkMode = "always"
+            saveSettings()
+            showAutoLinkSettings()
         }
-    }", 17f)
 
-    addButton(
-        if (autoLinkMode == "always")
-            "✓ 항상 활성화"
-        else
-            "항상 활성화"
-    ) {
-        autoLinkMode = "always"
-        saveSettings()
-        showAutoLinkSettings()
-    }
+        addButton(
+            if (autoLinkMode == "focus")
+                "✓ 집중 시간에만"
+            else
+                "집중 시간에만"
+        ) {
+            autoLinkMode = "focus"
+            saveSettings()
+            showAutoLinkSettings()
+        }
 
-    addButton(
-        if (autoLinkMode == "focus")
-            "✓ 집중 시간에만"
-        else
-            "집중 시간에만"
-    ) {
-        autoLinkMode = "focus"
-        saveSettings()
-        showAutoLinkSettings()
-    }
+        addButton(
+            if (autoLinkMode == "off")
+                "✓ 사용 안 함"
+            else
+                "사용 안 함"
+        ) {
+            autoLinkMode = "off"
+            saveSettings()
+            showAutoLinkSettings()
+        }
 
-    addButton(
-        if (autoLinkMode == "off")
-            "✓ 사용 안 함"
-        else
-            "사용 안 함"
-    ) {
-        autoLinkMode = "off"
-        saveSettings()
-        showAutoLinkSettings()
+        addButton("뒤로") {
+            showSettings()
+        }
     }
-
-    addButton("뒤로") {
-        showSettings()
-    }
-            }
 
     private fun showSharedLinkSettings() {
         resetScreen()
@@ -1333,6 +1379,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        resetHandler.removeCallbacks(resetChecker)
         timer?.cancel()
         timer = null
         super.onDestroy()
