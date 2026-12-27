@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.IBinder
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 
@@ -18,7 +17,6 @@ class SpyOverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private var eyeView: TextView? = null
     private var deleteView: TextView? = null
-    private var eyeParams: WindowManager.LayoutParams? = null
 
     private var startX = 0
     private var startY = 0
@@ -29,7 +27,16 @@ class SpyOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        showEye()
+
+        // 삭제 상태가 아니면 눈 표시
+        val hidden = getSharedPreferences(
+            "FOCUS_GATE",
+            MODE_PRIVATE
+        ).getBoolean("overlay_eye_hidden", false)
+
+        if (!hidden) {
+            showEye()
+        }
     }
 
     private fun overlayType(): Int {
@@ -65,7 +72,6 @@ class SpyOverlayService : Service() {
         }
 
         eyeView = eye
-        eyeParams = params
 
         eye.setOnTouchListener { _, event ->
             when (event.action) {
@@ -82,7 +88,9 @@ class SpyOverlayService : Service() {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
 
-                    if (kotlin.math.abs(dx) > 5 || kotlin.math.abs(dy) > 5) {
+                    if (kotlin.math.abs(dx) > 5 ||
+                        kotlin.math.abs(dy) > 5
+                    ) {
                         dragging = true
                         showDeleteArea()
                     }
@@ -98,9 +106,12 @@ class SpyOverlayService : Service() {
                 }
 
                 MotionEvent.ACTION_UP -> {
-                    if (dragging && isOverDeleteArea(event.rawX, event.rawY)) {
+                    if (dragging &&
+                        isOverDeleteArea(event.rawX, event.rawY)
+                    ) {
                         removeEye()
                     }
+
                     hideDeleteArea()
                     true
                 }
@@ -113,7 +124,6 @@ class SpyOverlayService : Service() {
             windowManager.addView(eye, params)
         } catch (_: Exception) {
             eyeView = null
-            eyeParams = null
             stopSelf()
         }
     }
@@ -177,34 +187,45 @@ class SpyOverlayService : Service() {
             } catch (_: Exception) {
             }
         }
-        eyeView = null
-        eyeParams = null
 
+        eyeView = null
+
+        // 눈 표시만 숨기고 감시 서비스는 유지
         getSharedPreferences("FOCUS_GATE", MODE_PRIVATE)
             .edit()
             .putBoolean("overlay_eye_hidden", true)
             .apply()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.getBooleanExtra("show_eye", false) == true) {
-            getSharedPreferences("FOCUS_GATE", MODE_PRIVATE)
-                .edit()
-                .putBoolean("overlay_eye_hidden", false)
-                .apply()
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int
+    ): Int {
+
+        // 삭제 상태를 해제하지 않음
+        val hidden = getSharedPreferences(
+            "FOCUS_GATE",
+            MODE_PRIVATE
+        ).getBoolean("overlay_eye_hidden", false)
+
+        if (!hidden) {
             showEye()
         }
+
         return START_STICKY
     }
 
     override fun onDestroy() {
         hideDeleteArea()
+
         eyeView?.let {
             try {
                 windowManager.removeView(it)
             } catch (_: Exception) {
             }
         }
+
         eyeView = null
         super.onDestroy()
     }
