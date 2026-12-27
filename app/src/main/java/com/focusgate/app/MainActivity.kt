@@ -1,3 +1,4 @@
+
 package com.focusgate.app
 
 import android.app.Activity
@@ -239,10 +240,8 @@ class MainActivity : Activity() {
         val targetPackage = incoming.getStringExtra("launch_target")
             ?: return
 
-        // 긴 휴식 중에는 타이머를 강제로 시작하지 않음
         if (!longRestActive) {
 
-            // 연결 앱을 열 때 집중 시간으로 전환
             if (!isFocus) {
                 timer?.cancel()
                 timer = null
@@ -255,13 +254,11 @@ class MainActivity : Activity() {
                 saveTimerState()
             }
 
-            // 실행 중인 집중 타이머가 없다면 시작
             if (!isRunning) {
                 startTimer()
             }
         }
 
-        // 실제 연결 앱 실행
         try {
             val launchIntent =
                 packageManager.getLaunchIntentForPackage(targetPackage)
@@ -291,7 +288,6 @@ class MainActivity : Activity() {
         incoming.removeExtra("launch_target")
         setIntent(incoming)
     }
-
 
     // --------------------------------------------------
     // 링크 수신
@@ -359,7 +355,7 @@ class MainActivity : Activity() {
             Toast.makeText(
                 this,
                 "이 링크를 열 수 있는 앱을 찾지 못했어.",
-                Toast.LENGTH_LONG
+                Toast.LENGTH_SHORT
             ).show()
             return
         }
@@ -386,13 +382,11 @@ class MainActivity : Activity() {
             System.currentTimeMillis() +
                 linkAllowedMinutes.toLong() * 60_000L
 
-        // 앱마다 별도의 허용 종료 시간 저장
         prefs.edit()
             .putLong(
                 "link_allowed_until_$targetPackage",
                 allowedUntil
             )
-            // 이전 버전과의 호환용
             .putString("link_allowed_package", targetPackage)
             .putLong("link_allowed_until", allowedUntil)
             .apply()
@@ -505,13 +499,50 @@ class MainActivity : Activity() {
     }
 
     // --------------------------------------------------
+    // 눈 표시 권한 설정
+    // --------------------------------------------------
+
+    private fun showOverlayPermissionSettings() {
+        if (Settings.canDrawOverlays(this)) {
+            Toast.makeText(
+                this,
+                "눈 표시 권한이 이미 허용되어 있어!",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("눈 표시 권한")
+            .setMessage(
+                "I SPY 눈 모양을 다른 앱 위에 표시하려면 권한이 필요해.\n\n설정 화면에서 '다른 앱 위에 표시 허용'을 켜 줘."
+            )
+            .setPositiveButton("설정 열기") { _, _ ->
+                try {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                    startActivity(intent)
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        this,
+                        "권한 설정을 열 수 없어.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    // --------------------------------------------------
     // 메인 화면
     // --------------------------------------------------
 
     private fun showHome() {
         rootLayout.removeAllViews()
 
-        
         val accessibilityText = makeText(
             if (isAccessibilityEnabled()) {
                 "접근성: 켜짐"
@@ -768,7 +799,6 @@ class MainActivity : Activity() {
                 saveTimerState()
                 showHome()
 
-                // 집중과 휴식 자동 반복
                 startTimer()
             }
         }.start()
@@ -1015,6 +1045,10 @@ class MainActivity : Activity() {
 
         addSettingButton("접근성 서비스 관리") {
             showAccessibilitySettings()
+        }
+
+        addSettingButton("눈 표시 권한 설정") {
+            showOverlayPermissionSettings()
         }
 
         addSettingButton("링크 임시 허용 설정") {
@@ -1409,205 +1443,203 @@ class MainActivity : Activity() {
     // 연결 앱 설정
     // --------------------------------------------------
 
-    
-private fun showLinkedAppSettings() {
-    if (selectedApps.isEmpty()) {
-        Toast.makeText(
-            this,
-            "먼저 제한할 앱을 선택해 줘.",
-            Toast.LENGTH_SHORT
-        ).show()
-        return
-    }
-
-    val allApps = getInstalledApps()
-    val container = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(20, 12, 20, 8)
-    }
-
-    val searchInput = EditText(this).apply {
-        hint = "제한 앱 검색"
-        setTextColor(Color.BLACK)
-        setHintTextColor(Color.GRAY)
-        setBackgroundColor(Color.WHITE)
-        setSingleLine(true)
-        setPadding(18, 12, 18, 12)
-    }
-
-    container.addView(searchInput)
-
-    val listView = ListView(this)
-    container.addView(
-        listView,
-        LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            400
-        )
-    )
-var displayedApps: List<InstalledApp> = emptyList()
-
-    val adapter = ArrayAdapter(
-        this,
-        android.R.layout.simple_list_item_1,
-        mutableListOf<String>()
-    )
-
-    listView.adapter = adapter
-
-    fun refresh(query: String) {
-        displayedApps = selectedApps
-            .mapNotNull { packageName ->
-                allApps.find { it.packageName == packageName }
-            }
-            .filter {
-                it.label.contains(query, true) ||
-                    it.packageName.contains(query, true)
-            }
-            .sortedBy { it.label.lowercase(Locale.KOREA) }
-
-        adapter.clear()
-        adapter.addAll(displayedApps.map { it.label })
-        adapter.notifyDataSetChanged()
-    }
-
-    refresh("")
-
-    searchInput.addTextChangedListener(object : TextWatcher {
-        override fun beforeTextChanged(
-            s: CharSequence?, start: Int, count: Int, after: Int
-        ) {}
-
-        override fun onTextChanged(
-            s: CharSequence?, start: Int, before: Int, count: Int
-        ) {
-            refresh(s?.toString() ?: "")
+    private fun showLinkedAppSettings() {
+        if (selectedApps.isEmpty()) {
+            Toast.makeText(
+                this,
+                "먼저 제한할 앱을 선택해 줘.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
         }
 
-        override fun afterTextChanged(s: Editable?) {}
-    })
+        val allApps = getInstalledApps()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20, 12, 20, 8)
+        }
 
-    listView.setOnItemClickListener { _, _, position, _ ->
-        if (position in displayedApps.indices) {
-            showTargetAppSelection(
-                displayedApps[position].packageName
+        val searchInput = EditText(this).apply {
+            hint = "제한 앱 검색"
+            setTextColor(Color.BLACK)
+            setHintTextColor(Color.GRAY)
+            setBackgroundColor(Color.WHITE)
+            setSingleLine(true)
+            setPadding(18, 12, 18, 12)
+        }
+
+        container.addView(searchInput)
+
+        val listView = ListView(this)
+        container.addView(
+            listView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                400
             )
-        }
-    }
-
-    AlertDialog.Builder(this)
-        .setTitle("연결할 제한 앱 검색")
-        .setView(container)
-        .setNegativeButton("닫기", null)
-        .show()
-}
-
-    
-private fun showTargetAppSelection(source: String) {
-    val allApps = getInstalledApps()
-
-    val container = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(20, 12, 20, 8)
-    }
-
-    val searchInput = EditText(this).apply {
-        hint = "연결 앱 검색"
-        setTextColor(Color.BLACK)
-        setHintTextColor(Color.GRAY)
-        setBackgroundColor(Color.WHITE)
-        setSingleLine(true)
-        setPadding(18, 12, 18, 12)
-    }
-
-    container.addView(searchInput)
-
-    val listView = ListView(this)
-    container.addView(
-        listView,
-        LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            440
         )
-    )
 
-    var displayedApps = allApps.toList()
+        var displayedApps: List<InstalledApp> = emptyList()
 
-    val adapter = ArrayAdapter(
-        this,
-        android.R.layout.simple_list_item_1,
-        mutableListOf<String>()
-    )
+        val adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_list_item_1,
+            mutableListOf<String>()
+        )
 
-    listView.adapter = adapter
+        listView.adapter = adapter
 
-    fun refresh(query: String) {
-        displayedApps = allApps
-            .filter {
-                it.label.contains(query, ignoreCase = true) ||
-                    it.packageName.contains(query, ignoreCase = true)
+        fun refresh(query: String) {
+            displayedApps = selectedApps
+                .mapNotNull { packageName ->
+                    allApps.find { it.packageName == packageName }
+                }
+                .filter {
+                    it.label.contains(query, true) ||
+                        it.packageName.contains(query, true)
+                }
+                .sortedBy { it.label.lowercase(Locale.KOREA) }
+
+            adapter.clear()
+            adapter.addAll(displayedApps.map { it.label })
+            adapter.notifyDataSetChanged()
+        }
+
+        refresh("")
+
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(
+                s: CharSequence?, start: Int, count: Int, after: Int
+            ) {}
+
+            override fun onTextChanged(
+                s: CharSequence?, start: Int, before: Int, count: Int
+            ) {
+                refresh(s?.toString() ?: "")
             }
-            .sortedWith(
-                compareByDescending<InstalledApp> {
-                    it.packageName == linkedApps[source]
-                }.thenBy {
-                    it.label.lowercase(Locale.KOREA)
+
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        listView.setOnItemClickListener { _, _, position, _ ->
+            if (position in displayedApps.indices) {
+                showTargetAppSelection(
+                    displayedApps[position].packageName
+                )
+            }
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("연결할 제한 앱 검색")
+            .setView(container)
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    private fun showTargetAppSelection(source: String) {
+        val allApps = getInstalledApps()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20, 12, 20, 8)
+        }
+
+        val searchInput = EditText(this).apply {
+            hint = "연결 앱 검색"
+            setTextColor(Color.BLACK)
+            setHintTextColor(Color.GRAY)
+            setBackgroundColor(Color.WHITE)
+            setSingleLine(true)
+            setPadding(18, 12, 18, 12)
+        }
+
+        container.addView(searchInput)
+
+        val listView = ListView(this)
+        container.addView(
+            listView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                440
+            )
+        )
+
+        var displayedApps = allApps.toList()
+
+        val adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_list_item_1,
+            mutableListOf<String>()
+        )
+
+        listView.adapter = adapter
+
+        fun refresh(query: String) {
+            displayedApps = allApps
+                .filter {
+                    it.label.contains(query, ignoreCase = true) ||
+                        it.packageName.contains(query, ignoreCase = true)
+                }
+                .sortedWith(
+                    compareByDescending<InstalledApp> {
+                        it.packageName == linkedApps[source]
+                    }.thenBy {
+                        it.label.lowercase(Locale.KOREA)
+                    }
+                )
+
+            adapter.clear()
+            adapter.addAll(
+                displayedApps.map {
+                    if (it.packageName == linkedApps[source]) {
+                        "✓ ${it.label} (현재 연결)"
+                    } else {
+                        it.label
+                    }
                 }
             )
-
-        adapter.clear()
-        adapter.addAll(
-            displayedApps.map {
-                if (it.packageName == linkedApps[source]) {
-                    "✓ ${it.label} (현재 연결)"
-                } else {
-                    it.label
-                }
-            }
-        )
-        adapter.notifyDataSetChanged()
-    }
-
-    refresh("")
-
-    searchInput.addTextChangedListener(object : TextWatcher {
-        override fun beforeTextChanged(
-            s: CharSequence?, start: Int, count: Int, after: Int
-        ) {}
-
-        override fun onTextChanged(
-            s: CharSequence?, start: Int, before: Int, count: Int
-        ) {
-            refresh(s?.toString() ?: "")
+            adapter.notifyDataSetChanged()
         }
 
-        override fun afterTextChanged(s: Editable?) {}
-    })
+        refresh("")
 
-    listView.setOnItemClickListener { _, _, position, _ ->
-        if (position !in displayedApps.indices) return@setOnItemClickListener
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(
+                s: CharSequence?, start: Int, count: Int, after: Int
+            ) {}
 
-        val selected = displayedApps[position]
+            override fun onTextChanged(
+                s: CharSequence?, start: Int, before: Int, count: Int
+            ) {
+                refresh(s?.toString() ?: "")
+            }
 
-        linkedApps[source] = selected.packageName
-        saveSettings()
+            override fun afterTextChanged(s: Editable?) {}
+        })
 
-        Toast.makeText(
-            this,
-            "${selected.label} 연결 완료!",
-            Toast.LENGTH_SHORT
-        ).show()
+        listView.setOnItemClickListener { _, _, position, _ ->
+            if (position !in displayedApps.indices) return@setOnItemClickListener
 
-        showLinkedAppSettings()
+            val selected = displayedApps[position]
+
+            linkedApps[source] = selected.packageName
+            saveSettings()
+
+            Toast.makeText(
+                this,
+                "${selected.label} 연결 완료!",
+                Toast.LENGTH_SHORT
+            ).show()
+
+            showLinkedAppSettings()
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("연결 앱 검색 및 선택")
+            .setView(container)
+            .setNegativeButton("취소", null)
+            .show()
     }
-
-    AlertDialog.Builder(this)
-        .setTitle("연결 앱 검색 및 선택")
-        .setView(container)
-        .setNegativeButton("취소", null)
-        .show()
-}
-
 
     private fun showSavedLinks() {
         val apps = getInstalledApps().associateBy {
