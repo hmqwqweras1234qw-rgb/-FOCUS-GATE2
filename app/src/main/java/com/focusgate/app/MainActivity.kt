@@ -745,60 +745,65 @@ class MainActivity : Activity() {
     }
 
     // 현재 리셋 기준 날짜 계산
-    private fun getResetCycleDate(): String {
-        val now = Calendar.getInstance()
+    
+private fun getResetCycleDate(): String {
+    val now = Calendar.getInstance()
 
-        val resetToday = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, resetHour)
-            set(Calendar.MINUTE, resetMinute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-
-        if (now.before(resetToday)) {
-            now.add(Calendar.DAY_OF_MONTH, -1)
-        }
-
-        return String.format(
-            "%04d-%02d-%02d",
-            now.get(Calendar.YEAR),
-            now.get(Calendar.MONTH) + 1,
-            now.get(Calendar.DAY_OF_MONTH)
-        )
+    val resetToday = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, resetHour)
+        set(Calendar.MINUTE, resetMinute)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
     }
 
-    // 하루 기록 리셋
-    private fun checkDailyReset() {
-        val targetDate = getResetCycleDate()
-
-        if (lastResetDate.isEmpty()) {
-            lastResetDate = targetDate
-
-            prefs.edit()
-                .putString("last_reset_date", lastResetDate)
-                .apply()
-
-            return
-        }
-
-        if (lastResetDate != targetDate) {
-            focusTotalMs = 0L
-            longRestUnlocked = false
-            lastResetDate = targetDate
-
-            saveFocusData()
-
-            prefs.edit()
-                .putString("last_reset_date", lastResetDate)
-                .apply()
-
-            if (::rootLayout.isInitialized) {
-                if (rootLayout.childCount > 0) {
-                    showHome()
-                }
-            }
-        }
+    if (now.timeInMillis < resetToday.timeInMillis) {
+        now.add(Calendar.DAY_OF_MONTH, -1)
     }
+
+    return String.format(
+        "%04d-%02d-%02d",
+        now.get(Calendar.YEAR),
+        now.get(Calendar.MONTH) + 1,
+        now.get(Calendar.DAY_OF_MONTH)
+    )
+}
+
+// 하루 기록 리셋
+private fun checkDailyReset() {
+    val targetDate = getResetCycleDate()
+
+    if (lastResetDate.isEmpty()) {
+        lastResetDate = targetDate
+
+        prefs.edit()
+            .putString("last_reset_date", targetDate)
+            .apply()
+
+        return
+    }
+
+    if (lastResetDate == targetDate) return
+
+    focusTotalMs = 0L
+    longRestUnlocked = false
+    lastResetDate = targetDate
+
+    prefs.edit()
+        .putLong("focus_total_ms", 0L)
+        .putBoolean("long_rest_unlocked", false)
+        .putString("last_reset_date", targetDate)
+        .apply()
+
+    if (::rootLayout.isInitialized) {
+        showHome()
+    }
+
+    Toast.makeText(
+        this,
+        "오늘의 집중 기록이 초기화됐어!",
+        Toast.LENGTH_SHORT
+    ).show()
+}
 
     // 설정 저장
     private fun saveSettings() {
