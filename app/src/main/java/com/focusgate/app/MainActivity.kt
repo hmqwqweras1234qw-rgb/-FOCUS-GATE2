@@ -1247,31 +1247,54 @@ class MainActivity : Activity() {
     }
 
     private fun showAutoLinkSettings() {
-        resetScreen()
-        addTitle("자동 연결 설정")
+    resetScreen()
+    addTitle("자동 연결 설정")
 
-        addButton("항상 활성화") {
-            autoLinkMode = "always"
-            saveSettings()
-            showAutoLinkSettings()
+    addText("현재 설정: ${
+        when (autoLinkMode) {
+            "always" -> "항상 활성화"
+            "focus" -> "집중 시간에만"
+            else -> "사용 안 함"
         }
+    }", 17f)
 
-        addButton("집중 시간에만") {
-            autoLinkMode = "focus"
-            saveSettings()
-            showAutoLinkSettings()
-        }
-
-        addButton("사용 안 함") {
-            autoLinkMode = "off"
-            saveSettings()
-            showAutoLinkSettings()
-        }
-
-        addButton("뒤로") {
-            showSettings()
-        }
+    addButton(
+        if (autoLinkMode == "always")
+            "✓ 항상 활성화"
+        else
+            "항상 활성화"
+    ) {
+        autoLinkMode = "always"
+        saveSettings()
+        showAutoLinkSettings()
     }
+
+    addButton(
+        if (autoLinkMode == "focus")
+            "✓ 집중 시간에만"
+        else
+            "집중 시간에만"
+    ) {
+        autoLinkMode = "focus"
+        saveSettings()
+        showAutoLinkSettings()
+    }
+
+    addButton(
+        if (autoLinkMode == "off")
+            "✓ 사용 안 함"
+        else
+            "사용 안 함"
+    ) {
+        autoLinkMode = "off"
+        saveSettings()
+        showAutoLinkSettings()
+    }
+
+    addButton("뒤로") {
+        showSettings()
+    }
+            }
 
     private fun showSharedLinkSettings() {
         resetScreen()
