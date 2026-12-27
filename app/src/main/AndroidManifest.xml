@@ -6,7 +6,7 @@
 
     <application
         android:allowBackup="true"
-        android:label="어딜감시"
+        android:label="I SPY"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity
