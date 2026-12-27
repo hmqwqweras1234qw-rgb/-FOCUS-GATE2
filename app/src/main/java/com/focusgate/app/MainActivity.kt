@@ -695,4 +695,330 @@ override fun onPause() {
             }
             .setNegativeButton("취소", null)
             .show()
+    }    private data class InstalledApp(
+        val label: String,
+        val packageName: String
+    )
+
+    private fun getInstalledApps(): List<InstalledApp> {
+        val apps = mutableListOf<InstalledApp>()
+
+        val installed = packageManager.getInstalledApplications(
+            PackageManager.GET_META_DATA
+        )
+
+        for (app in installed) {
+            if (app.packageName == packageName) continue
+
+            val label = packageManager
+                .getApplicationLabel(app)
+                .toString()
+
+            apps.add(
+                InstalledApp(label, app.packageName)
+            )
+        }
+
+        return apps.sortedBy {
+            it.label.lowercase(Locale.KOREA)
+        }
     }
+
+    private fun showAppSelection() {
+        val apps = getInstalledApps()
+
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "설치된 앱을 찾을 수 없어.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val labels = apps.map { it.label }.toTypedArray()
+        val checked = BooleanArray(apps.size) {
+            selectedApps.contains(apps[it].packageName)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("제한할 앱 선택")
+            .setMultiChoiceItems(labels, checked) { _, which, selected ->
+                val packageName = apps[which].packageName
+
+                if (selected) {
+                    selectedApps.add(packageName)
+                } else {
+                    selectedApps.remove(packageName)
+                    linkedApps.remove(packageName)
+                    prefs.edit().remove("linked_$packageName").apply()
+                }
+            }
+            .setPositiveButton("저장") { _, _ ->
+                saveSettings()
+                showSettings()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun showLinkedAppSettings() {
+        if (selectedApps.isEmpty()) {
+            Toast.makeText(
+                this,
+                "먼저 제한할 앱을 선택해 줘.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val apps = getInstalledApps().associateBy { it.packageName }
+        val sources = selectedApps.toList()
+
+        val labels = sources.map {
+            apps[it]?.label ?: it
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("연결할 제한 앱 선택")
+            .setItems(labels) { _, which ->
+                showTargetAppSelection(sources[which])
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    private fun showTargetAppSelection(source: String) {
+        val apps = getInstalledApps()
+
+        val labels = apps.map { it.label }.toTypedArray()
+        val currentTarget = linkedApps[source]
+
+        val checkedIndex = apps.indexOfFirst {
+            it.packageName == currentTarget
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("연결 앱 선택")
+            .setSingleChoiceItems(
+                labels,
+                checkedIndex
+            ) { dialog, which ->
+                linkedApps[source] = apps[which].packageName
+                saveSettings()
+
+                Toast.makeText(
+                    this,
+                    "${apps[which].label} 연결 완료!",
+                    Toast.LENGTH_SHORT
+                ).show()
+
+                dialog.dismiss()
+                showLinkedAppSettings()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun showSavedLinks() {
+        val apps = getInstalledApps().associateBy { it.packageName }
+
+        val lines = selectedApps.map { source ->
+            val sourceName = apps[source]?.label ?: source
+            val target = linkedApps[source]
+            val targetName = apps[target]?.label ?: "연결 안 됨"
+
+            "$sourceName → $targetName"
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("저장된 연결")
+            .setMessage(
+                if (lines.isEmpty()) {
+                    "저장된 연결이 없어."
+                } else {
+                    lines.joinToString("\n\n")
+                }
+            )
+            .setPositiveButton("확인", null)
+            .show()
+    }
+
+    private fun showModeSettings() {
+        val savedModes = prefs.getStringSet(
+            "custom_modes",
+            emptySet()
+        ) ?: emptySet()
+
+        val modes = mutableListOf("기본 모드", "사용자 지정 모드 추가")
+        modes.addAll(savedModes.sorted())
+
+        AlertDialog.Builder(this)
+            .setTitle("모드 설정")
+            .setItems(modes.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> {
+                        currentMode = "기본 모드"
+                        focusMinutes = 25
+                        breakMinutes = 5
+                        updateTimerForNewMode()
+                    }
+
+                    1 -> showCreateModeDialog()
+
+                    else -> {
+                        val name = modes[which]
+
+                        currentMode = name
+                        focusMinutes = prefs.getInt("mode_focus_$name", 25)
+                        breakMinutes = prefs.getInt("mode_break_$name", 5)
+
+                        updateTimerForNewMode()
+                    }
+                }
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    private fun showCreateModeDialog() {
+        val nameInput = EditText(this).apply {
+            hint = "모드 이름"
+            setTextColor(Color.BLACK)
+            setHintTextColor(Color.GRAY)
+        }
+
+        val focusInput = EditText(this).apply {
+            hint = "집중 시간(분)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText("25")
+            setTextColor(Color.BLACK)
+        }
+
+        val breakInput = EditText(this).apply {
+            hint = "휴식 시간(분)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText("5")
+            setTextColor(Color.BLACK)
+        }
+
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 12, 24, 12)
+            addView(nameInput)
+            addView(focusInput)
+            addView(breakInput)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("사용자 지정 모드 만들기")
+            .setView(layout)
+            .setPositiveButton("저장") { _, _ ->
+                val name = nameInput.text.toString().trim()
+                val focus = focusInput.text.toString().toIntOrNull()
+                val rest = breakInput.text.toString().toIntOrNull()
+
+                if (
+                    name.isBlank() ||
+                    focus == null || focus <= 0 ||
+                    rest == null || rest <= 0
+                ) {
+                    Toast.makeText(
+                        this,
+                        "이름과 시간을 올바르게 입력해 줘.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@setPositiveButton
+                }
+
+                val modes = prefs.getStringSet(
+                    "custom_modes",
+                    emptySet()
+                )?.toMutableSet() ?: mutableSetOf()
+
+                modes.add(name)
+
+                prefs.edit()
+                    .putStringSet("custom_modes", modes)
+                    .putInt("mode_focus_$name", focus)
+                    .putInt("mode_break_$name", rest)
+                    .apply()
+
+                currentMode = name
+                focusMinutes = focus
+                breakMinutes = rest
+
+                updateTimerForNewMode()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun updateTimerForNewMode() {
+        timer?.cancel()
+        timer = null
+
+        isRunning = false
+        isFocus = true
+        remainingTime = focusMinutes * 60_000L
+        timerEndTime = 0L
+
+        saveSettings()
+        saveTimerState()
+        showHome()
+
+        Toast.makeText(
+            this,
+            "$currentMode 적용 완료!",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun showAutoLinkSettings() {
+        val options = arrayOf(
+            "항상 활성화",
+            "집중 시간에만 활성화",
+            "사용 안 함"
+        )
+
+        val selected = when (autoLinkMode) {
+            "always" -> 0
+            "focus" -> 1
+            else -> 2
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("자동 연결 설정")
+            .setSingleChoiceItems(options, selected) { dialog, which ->
+                autoLinkMode = when (which) {
+                    0 -> "always"
+                    1 -> "focus"
+                    else -> "off"
+                }
+
+                saveSettings()
+                dialog.dismiss()
+                showSettings()
+
+                Toast.makeText(
+                    this,
+                    "${options[which]} 적용 완료!",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        showHome()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+
+        if (isFinishing) {
+            saveSettings()
+            saveTimerState()
+            timer?.cancel()
+            timer = null
+        }
+    }
+}
