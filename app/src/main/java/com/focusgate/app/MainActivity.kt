@@ -17,6 +17,11 @@ import android.widget.*
 import android.text.Editable
 import android.text.TextWatcher
 import android.Manifest
+import android.net.Uri
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebResourceRequest
+
 
 class MainActivity : Activity() {
 
@@ -44,6 +49,10 @@ private var longRestMinutes = 30
     
     private var currentMode = "기본 모드"
     private var autoLinkMode = "always"
+    private var sharedLinkOnlyEnabled = false
+private var pendingSharedUrl: String? = null
+private var linkWebView: WebView? = null
+
 
     private var lastTickTime = 0L
 
@@ -85,6 +94,68 @@ private var longRestMinutes = 30
 
         createRootLayout()
         showHome()
+        override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        prefs = getSharedPreferences("FOCUS_GATE", MODE_PRIVATE)
+
+        loadSettings()
+        loadLinkedApps()
+
+        focusTotalMs = prefs.getLong("focus_total_ms", 0L)
+        focusProgressMs = prefs.getLong("focus_progress_ms", 0L)
+        shortRestMs = prefs.getLong("short_rest_ms", 0L)
+        longRestUnlocked = prefs.getBoolean("long_rest_unlocked", false)
+        longRestMinutes = prefs.getInt("long_rest_minutes", 30)
+
+        isRest = prefs.getBoolean("is_rest", false)
+        restActive = prefs.getBoolean("rest_active", false)
+        isRunning = prefs.getBoolean("timer_running", false)
+        remainingTime = prefs.getLong("remaining_time", 0L)
+
+        createNotificationChannel()
+        requestNotificationPermission()
+
+        createRootLayout()
+        showHome()
+
+                if (isRunning) {
+            isRunning = false
+            startTimer()
+        }
+
+        val targetPackage = intent.getStringExtra("launch_target")
+
+        if (!targetPackage.isNullOrEmpty()) {
+            val targetIntent = packageManager
+                .getLaunchIntentForPackage(targetPackage)
+
+            targetIntent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+            if (targetIntent != null) {
+                startActivity(targetIntent)
+            }
+        }
+
+        }
+        
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                notificationChannel,
+                "FOCUS GATE 알림",
+                NotificationManager.IMPORTANCE_DEFAULT
+            )
+
+            channel.description = "집중 시간과 휴식 적립 알림"
+
+            val manager = getSystemService(
+                NOTIFICATION_SERVICE
+            ) as NotificationManager
+
+            manager.createNotificationChannel(channel)
+        }
+    }
 
                 if (isRunning) {
             isRunning = false
@@ -615,15 +686,15 @@ breakMinutes = prefs.getInt("break_minutes", 5)
 longRestMinutes = prefs.getInt("long_rest_minutes", 30)
 longRestUnlockHours = prefs.getInt("long_rest_unlock_hours", 5)
         
-        autoLinkMode = prefs.getString(
+                autoLinkMode = prefs.getString(
             "auto_link_mode",
             "always"
         ) ?: "always"
 
-        currentMode = prefs.getString(
-            "current_mode",
-            "기본 모드"
-        ) ?: "기본 모드"
+        sharedLinkOnlyEnabled = prefs.getBoolean(
+            "shared_link_only_enabled",
+            false
+        )
 
         selectedApps.clear()
         selectedApps.addAll(
@@ -645,6 +716,7 @@ longRestUnlockHours = prefs.getInt("long_rest_unlock_hours", 5)
         .putInt("long_rest_minutes", longRestMinutes)
         .putInt("long_rest_unlock_hours", longRestUnlockHours)
         .putString("auto_link_mode", autoLinkMode)
+        .putBoolean("shared_link_only_enabled", sharedLinkOnlyEnabled)
         .putString("current_mode", currentMode)
         .putStringSet("selected_apps", selectedApps.toSet())
         .putStringSet("custom_modes", customModes.toSet())
@@ -726,6 +798,9 @@ longRestUnlockHours = prefs.getInt("long_rest_unlock_hours", 5)
         addButton("자동 연결 설정") {
             showAutoLinkModeSettings()
         }
+        addButton("다른 사람이 보낸 링크만 허용") {
+    showSharedLinkSettings()
+        }
 
         addButton("메인 화면으로") {
             showHome()
@@ -798,27 +873,56 @@ private fun showTimeSettings() {
 
 
 
-    private fun showAutoLinkModeSettings() {
-        val options = arrayOf(
-            "항상 활성화",
-            "집중 시간에만 활성화",
-            "사용 안 함"
-        )
+    
+private fun showSharedLinkSettings() {
+    val options = arrayOf(
+        "ON - 공유받은 링크만 허용",
+        "OFF - 링크 제한 사용 안 함"
+    )
 
-        val values = arrayOf("always", "focus", "off")
-        val checked = values.indexOf(autoLinkMode).coerceAtLeast(0)
+    val checked = if (sharedLinkOnlyEnabled) 0 else 1
 
-        AlertDialog.Builder(this)
-            .setTitle("자동 연결 설정")
-            .setSingleChoiceItems(options, checked) { dialog, which ->
-                autoLinkMode = values[which]
-                saveSettings()
-                dialog.dismiss()
-                showSettings()
-            }
-            .setNegativeButton("취소", null)
-            .show()
-    }
+    AlertDialog.Builder(this)
+        .setTitle("다른 사람이 보낸 링크만 허용")
+        .setSingleChoiceItems(options, checked) { dialog, which ->
+            sharedLinkOnlyEnabled = (which == 0)
+
+            prefs.edit()
+                .putBoolean(
+                    "shared_link_only_enabled",
+                    sharedLinkOnlyEnabled
+                )
+                .apply()
+
+            dialog.dismiss()
+            showSettings()
+        }
+        .setNegativeButton("취소", null)
+        .show()
+}
+
+private fun showAutoLinkModeSettings() {
+    val options = arrayOf(
+        "항상 활성화",
+        "집중 시간에만 활성화",
+        "사용 안 함"
+    )
+
+    val values = arrayOf("always", "focus", "off")
+    val checked = values.indexOf(autoLinkMode).coerceAtLeast(0)
+
+    AlertDialog.Builder(this)
+        .setTitle("자동 연결 설정")
+        .setSingleChoiceItems(options, checked) { dialog, which ->
+            autoLinkMode = values[which]
+            saveSettings()
+            dialog.dismiss()
+            showSettings()
+        }
+        .setNegativeButton("취소", null)
+        .show()
+}
+
 
     private fun showModeSettings() {
         val options = mutableListOf("기본 모드")
