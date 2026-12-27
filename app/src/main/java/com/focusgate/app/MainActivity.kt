@@ -511,12 +511,7 @@ class MainActivity : Activity() {
     private fun showHome() {
         rootLayout.removeAllViews()
 
-        val title = makeText("어딜감시", 28f, sky)
-        title.gravity = Gravity.CENTER
-        rootLayout.addView(title)
-
-        addSpace(rootLayout, 20)
-
+        
         val accessibilityText = makeText(
             if (isAccessibilityEnabled()) {
                 "접근성: 켜짐"
