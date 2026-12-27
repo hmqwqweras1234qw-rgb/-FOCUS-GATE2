@@ -1,8 +1,10 @@
-
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- 다른 앱 위에 눈 모양 표시 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:allowBackup="true"
@@ -15,13 +17,11 @@
             android:exported="true"
             android:launchMode="singleTop">
 
-            <!-- 앱 실행 -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- 다른 앱에서 링크 공유 받기 -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -30,7 +30,7 @@
 
         </activity>
 
-        <!-- 접근성 서비스 -->
+        <!-- 접근성 감시 서비스 -->
         <service
             android:name=".FocusAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
