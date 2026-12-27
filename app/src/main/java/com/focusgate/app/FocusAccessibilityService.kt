@@ -1,8 +1,10 @@
+
 package com.focusgate.app
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
+import android.provider.Settings
 
 class FocusAccessibilityService : AccessibilityService() {
 
@@ -37,7 +39,6 @@ class FocusAccessibilityService : AccessibilityService() {
             0L
         )
 
-        // 이전 버전 호환용 허용 정보도 확인
         val legacyAllowedPackage = prefs.getString(
             "link_allowed_package",
             ""
@@ -55,9 +56,7 @@ class FocusAccessibilityService : AccessibilityService() {
                 now < legacyAllowedUntil
             )
 
-        if (isTemporarilyAllowed) {
-            return
-        }
+        if (isTemporarilyAllowed) return
 
         // 만료된 허용 정보 정리
         if (appAllowedUntil > 0L && now >= appAllowedUntil) {
@@ -100,6 +99,26 @@ class FocusAccessibilityService : AccessibilityService() {
         ) ?: emptySet()
 
         if (!selectedApps.contains(openedPackage)) return
+
+        // I SPY 눈 모양 자동 실행
+        // 사용자가 눈 표시를 삭제했다면 다시 표시하지 않음
+        val overlayHidden = prefs.getBoolean(
+            "overlay_eye_hidden",
+            false
+        )
+
+        if (!overlayHidden && Settings.canDrawOverlays(this)) {
+            try {
+                val overlayIntent = Intent(
+                    this,
+                    SpyOverlayService::class.java
+                )
+
+                startService(overlayIntent)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
 
         // 연결 앱 확인
         val targetPackage = prefs.getString(
