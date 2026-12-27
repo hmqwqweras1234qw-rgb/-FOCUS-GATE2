@@ -1,18 +1,23 @@
+
 package com.focusgate.app
 
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.TimePickerDialog
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.os.CountDownTimer
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -56,6 +61,8 @@ class MainActivity : Activity() {
     private var currentMode = "기본 모드"
     private var autoLinkMode = "always"
 
+    private var linkAllowedMinutes = 5
+
     private val selectedApps = mutableSetOf<String>()
     private val linkedApps = mutableMapOf<String, String>()
 
@@ -71,6 +78,11 @@ class MainActivity : Activity() {
         }
     }
 
+    private data class LinkTarget(
+        val label: String,
+        val packageName: String
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -85,7 +97,22 @@ class MainActivity : Activity() {
         setContentView(rootLayout)
 
         checkDailyReset()
+        restoreTimers()
 
+        if (intent != null) {
+            handleIncomingLink(intent)
+        }
+
+        showHome()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingLink(intent)
+    }
+
+    private fun restoreTimers() {
         if (longRestActive) {
             val left = longRestEndTime - System.currentTimeMillis()
 
@@ -103,23 +130,20 @@ class MainActivity : Activity() {
         } else if (isRunning) {
             isRunning = false
             timerEndTime = 0L
-
             remainingTime = if (isFocus) {
                 focusMinutes * 60_000L
             } else {
                 breakMinutes * 60_000L
             }
-
             saveTimerState()
         }
-
-        showHome()
     }
 
     override fun onResume() {
         super.onResume()
         resetHandler.removeCallbacks(resetChecker)
         resetHandler.post(resetChecker)
+        if (::rootLayout.isInitialized) showHome()
     }
 
     override fun onPause() {
@@ -138,7 +162,6 @@ class MainActivity : Activity() {
 
         isRunning = prefs.getBoolean("timer_running", false)
         isFocus = prefs.getBoolean("is_focus", true)
-
         timerEndTime = prefs.getLong("timer_end_time", 0L)
 
         focusTotalMs = prefs.getLong("focus_total_ms", 0L)
@@ -155,14 +178,14 @@ class MainActivity : Activity() {
         lastResetDate = prefs.getString("last_reset_date", "") ?: ""
 
         currentMode = prefs.getString(
-            "current_mode",
-            "기본 모드"
+            "current_mode", "기본 모드"
         ) ?: "기본 모드"
 
         autoLinkMode = prefs.getString(
-            "auto_link_mode",
-            "always"
+            "auto_link_mode", "always"
         ) ?: "always"
+
+        linkAllowedMinutes = prefs.getInt("link_allowed_minutes", 5)
 
         selectedApps.clear()
         selectedApps.addAll(
@@ -173,12 +196,207 @@ class MainActivity : Activity() {
 
         for (source in selectedApps) {
             val target = prefs.getString("linked_$source", null)
-
             if (!target.isNullOrBlank()) {
                 linkedApps[source] = target
             }
         }
     }
+
+    // ---------------- 링크 수신 ----------------
+
+    private fun handleIncomingLink(incoming: Intent) {
+        val rawText = when (incoming.action) {
+            Intent.ACTION_SEND ->
+                incoming.getStringExtra(Intent.EXTRA_TEXT)
+
+            Intent.ACTION_VIEW ->
+                incoming.dataString
+
+            else -> null
+        } ?: return
+
+        val url = Regex(
+            """https?://[^\s]+""",
+            RegexOption.IGNORE_CASE
+        ).find(rawText)?.value?.trimEnd('.', ',', ')', ']', '!', '?')
+
+        if (url.isNullOrBlank()) {
+            Toast.makeText(
+                this,
+                "열 수 있는 링크를 찾지 못했어.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        showLinkTargetPicker(url)
+    }
+
+    private fun showLinkTargetPicker(url: String) {
+        val uri = Uri.parse(url)
+
+        val viewIntent = Intent(Intent.ACTION_VIEW, uri)
+
+        val candidates = packageManager
+            .queryIntentActivities(
+                viewIntent,
+                PackageManager.MATCH_DEFAULT_ONLY
+            )
+            .mapNotNull { info ->
+                val appPackage = info.activityInfo.packageName
+
+                if (appPackage == packageName) {
+                    null
+                } else {
+                    val label = packageManager.getApplicationLabel(
+                        info.activityInfo.applicationInfo
+                    ).toString()
+
+                    LinkTarget(label, appPackage)
+                }
+            }
+            .distinctBy { it.packageName }
+            .sortedBy { it.label.lowercase(Locale.KOREA) }
+
+        if (candidates.isEmpty()) {
+            Toast.makeText(
+                this,
+                "이 링크를 열 수 있는 앱을 찾지 못했어.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val labels = candidates.map { it.label }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("링크를 열 앱 선택")
+            .setItems(labels) { _, which ->
+                openLinkWithTemporaryAccess(
+                    uri,
+                    candidates[which].packageName
+                )
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun openLinkWithTemporaryAccess(
+        uri: Uri,
+        targetPackage: String
+    ) {
+        val now = System.currentTimeMillis()
+        val allowedUntil =
+            now + linkAllowedMinutes.toLong() * 60_000L
+
+        // 링크를 통해 선택한 앱에만 임시 허용 시간 부여
+        prefs.edit()
+            .putString("link_allowed_package", targetPackage)
+            .putLong("link_allowed_until", allowedUntil)
+            .apply()
+
+        val launchIntent = Intent(
+            Intent.ACTION_VIEW,
+            uri
+        ).apply {
+            setPackage(targetPackage)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        try {
+            startActivity(launchIntent)
+
+            Toast.makeText(
+                this,
+                "${linkAllowedMinutes}분 동안 사용할 수 있어!",
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (e: Exception) {
+            prefs.edit()
+                .remove("link_allowed_package")
+                .putLong("link_allowed_until", 0L)
+                .apply()
+
+            Toast.makeText(
+                this,
+                "앱을 열 수 없어.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun showLinkSettings() {
+        val options = arrayOf(
+            "링크 허용 시간 설정: ${linkAllowedMinutes}분"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("링크 임시 허용 설정")
+            .setItems(options) { _, _ ->
+                showNumberInput(
+                    "링크 허용 시간(분)",
+                    linkAllowedMinutes
+                ) { value ->
+                    linkAllowedMinutes = value
+                    prefs.edit()
+                        .putInt("link_allowed_minutes", value)
+                        .apply()
+                    showSettings()
+                }
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    // ---------------- 접근성 관리 ----------------
+
+    private fun isAccessibilityEnabled(): Boolean {
+        val expected = "$packageName/${FocusAccessibilityService::class.java.name}"
+
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+
+        return enabled.split(":").any {
+            it.equals(expected, ignoreCase = true)
+        }
+    }
+
+    private fun showAccessibilitySettings() {
+        val enabled = isAccessibilityEnabled()
+
+        AlertDialog.Builder(this)
+            .setTitle("접근성 서비스")
+            .setMessage(
+                if (enabled) {
+                    "접근성 서비스가 켜져 있어.\nFOCUS GATE가 작동할 수 있어."
+                } else {
+                    "접근성 서비스가 꺼져 있어.\n설정 화면에서 FOCUS GATE를 직접 켜 줘."
+                }
+            )
+            .setPositiveButton(
+                if (enabled) "확인" else "설정 열기"
+            ) { _, _ ->
+                if (!enabled) {
+                    try {
+                        startActivity(
+                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        )
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            this,
+                            "접근성 설정을 열 수 없어.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    // ---------------- 화면 ----------------
 
     private fun showHome() {
         rootLayout.removeAllViews()
@@ -187,13 +405,27 @@ class MainActivity : Activity() {
         title.gravity = Gravity.CENTER
         rootLayout.addView(title)
 
-        addSpace(rootLayout, 30)
+        addSpace(rootLayout, 20)
+
+        val accessibilityText = makeText(
+            if (isAccessibilityEnabled()) {
+                "접근성: 켜짐"
+            } else {
+                "접근성: 꺼짐 - 설정 필요"
+            },
+            14f,
+            if (isAccessibilityEnabled()) sky else Color.YELLOW
+        )
+        accessibilityText.gravity = Gravity.CENTER
+        rootLayout.addView(accessibilityText)
+
+        addSpace(rootLayout, 15)
 
         val modeText = makeText(currentMode, 16f, white)
         modeText.gravity = Gravity.CENTER
         rootLayout.addView(modeText)
 
-        addSpace(rootLayout, 25)
+        addSpace(rootLayout, 20)
 
         val status = when {
             longRestActive -> "긴 휴식 중"
@@ -211,7 +443,7 @@ class MainActivity : Activity() {
         timerText.gravity = Gravity.CENTER
         rootLayout.addView(timerText)
 
-        addSpace(rootLayout, 30)
+        addSpace(rootLayout, 25)
 
         if (longRestActive) {
             val restText = makeText(
@@ -227,11 +459,7 @@ class MainActivity : Activity() {
             )
 
             startButton.setOnClickListener {
-                if (isRunning) {
-                    pauseTimer()
-                } else {
-                    startTimer()
-                }
+                if (isRunning) pauseTimer() else startTimer()
             }
 
             rootLayout.addView(startButton)
@@ -240,12 +468,10 @@ class MainActivity : Activity() {
         addSpace(rootLayout, 15)
 
         val settingsButton = makeButton("설정")
-        settingsButton.setOnClickListener {
-            showSettings()
-        }
+        settingsButton.setOnClickListener { showSettings() }
         rootLayout.addView(settingsButton)
 
-        addSpace(rootLayout, 25)
+        addSpace(rootLayout, 20)
 
         val totalText = makeText(
             "오늘의 누적 집중 시간: ${formatTime(focusTotalMs)}",
@@ -256,20 +482,10 @@ class MainActivity : Activity() {
         rootLayout.addView(totalText)
 
         if (longRestUnlocked) {
-            val unlockText = makeText(
-                "긴 휴식 사용 가능!",
-                15f,
-                sky
-            )
-            unlockText.gravity = Gravity.CENTER
-            rootLayout.addView(unlockText)
-
             addSpace(rootLayout, 10)
 
             val useButton = makeButton("긴 휴식 사용하기")
-            useButton.setOnClickListener {
-                useLongRest()
-            }
+            useButton.setOnClickListener { useLongRest() }
             rootLayout.addView(useButton)
         }
     }
@@ -298,10 +514,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun addSpace(
-        layout: LinearLayout,
-        height: Int
-    ) {
+    private fun addSpace(layout: LinearLayout, height: Int) {
         layout.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(1, height)
         })
@@ -317,30 +530,24 @@ class MainActivity : Activity() {
             String.format(
                 Locale.KOREA,
                 "%02d:%02d:%02d",
-                hours,
-                minutes,
-                seconds
+                hours, minutes, seconds
             )
         } else {
             String.format(
                 Locale.KOREA,
                 "%02d:%02d",
-                minutes,
-                seconds
+                minutes, seconds
             )
         }
     }
 
     private fun formatResetTime(): String {
         val amPm = if (resetHour < 12) "오전" else "오후"
-
-        val hour = when (resetHour % 12) {
-            0 -> 12
-            else -> resetHour % 12
-        }
-
+        val hour = if (resetHour % 12 == 0) 12 else resetHour % 12
         return "$amPm $hour:${String.format("%02d", resetMinute)}"
     }
+
+    // ---------------- 타이머 ----------------
 
     private fun saveTimerState() {
         prefs.edit()
@@ -376,7 +583,6 @@ class MainActivity : Activity() {
         timer?.cancel()
 
         timer = object : CountDownTimer(remainingTime, 1000L) {
-
             override fun onTick(millisUntilFinished: Long) {
                 remainingTime = millisUntilFinished
 
@@ -388,7 +594,6 @@ class MainActivity : Activity() {
 
                 timerEndTime = System.currentTimeMillis() + remainingTime
                 saveTimerState()
-
                 showHome()
             }
 
@@ -401,7 +606,6 @@ class MainActivity : Activity() {
                 if (isFocus) {
                     isFocus = false
                     remainingTime = breakMinutes * 60_000L
-
                     Toast.makeText(
                         this@MainActivity,
                         "집중 완료! 휴식 시간이야.",
@@ -410,7 +614,6 @@ class MainActivity : Activity() {
                 } else {
                     isFocus = true
                     remainingTime = focusMinutes * 60_000L
-
                     Toast.makeText(
                         this@MainActivity,
                         "휴식 완료! 다시 집중해 보자.",
@@ -432,7 +635,6 @@ class MainActivity : Activity() {
 
         timer?.cancel()
         timer = null
-
         isRunning = false
         timerEndTime = 0L
 
@@ -458,21 +660,13 @@ class MainActivity : Activity() {
     }
 
     private fun useLongRest() {
-        if (!longRestUnlocked) {
-            Toast.makeText(
-                this,
-                "아직 긴 휴식을 사용할 수 없어.",
-                Toast.LENGTH_SHORT
-            ).show()
-            return
-        }
+        if (!longRestUnlocked) return
 
         timer?.cancel()
         timer = null
 
         isRunning = false
         timerEndTime = 0L
-
         longRestUnlocked = false
         longRestActive = true
 
@@ -487,13 +681,6 @@ class MainActivity : Activity() {
 
         saveFocusData()
         saveTimerState()
-
-        Toast.makeText(
-            this,
-            "긴 휴식을 시작할게!",
-            Toast.LENGTH_SHORT
-        ).show()
-
         startLongRestTimer()
     }
 
@@ -513,7 +700,6 @@ class MainActivity : Activity() {
         }
 
         timer = object : CountDownTimer(remainingTime, 1000L) {
-
             override fun onTick(millisUntilFinished: Long) {
                 remainingTime = millisUntilFinished
                 showHome()
@@ -565,6 +751,8 @@ class MainActivity : Activity() {
         showHome()
     }
 
+    // ---------------- 하루 초기화 ----------------
+
     private fun getResetCycleDate(): String {
         val calendar = Calendar.getInstance()
 
@@ -573,8 +761,7 @@ class MainActivity : Activity() {
 
         val beforeResetTime =
             currentHour < resetHour ||
-                (currentHour == resetHour &&
-                    currentMinute < resetMinute)
+                (currentHour == resetHour && currentMinute < resetMinute)
 
         if (beforeResetTime) {
             calendar.add(Calendar.DAY_OF_MONTH, -1)
@@ -594,11 +781,7 @@ class MainActivity : Activity() {
 
         if (lastResetDate.isEmpty()) {
             lastResetDate = targetDate
-
-            prefs.edit()
-                .putString("last_reset_date", targetDate)
-                .apply()
-
+            prefs.edit().putString("last_reset_date", targetDate).apply()
             return
         }
 
@@ -619,11 +802,11 @@ class MainActivity : Activity() {
                 Toast.LENGTH_LONG
             ).show()
 
-            if (::rootLayout.isInitialized) {
-                showHome()
-            }
+            if (::rootLayout.isInitialized) showHome()
         }
     }
+
+    // ---------------- 설정 ----------------
 
     private fun saveSettings() {
         prefs.edit()
@@ -639,6 +822,7 @@ class MainActivity : Activity() {
             .putString("current_mode", currentMode)
             .putString("auto_link_mode", autoLinkMode)
             .putStringSet("selected_apps", selectedApps.toSet())
+            .putInt("link_allowed_minutes", linkAllowedMinutes)
             .apply()
 
         for ((source, target) in linkedApps) {
@@ -651,12 +835,17 @@ class MainActivity : Activity() {
     private fun showSettings() {
         rootLayout.removeAllViews()
 
-        val title = makeText("설정", 26f, sky)
-        rootLayout.addView(title)
+        rootLayout.addView(makeText("설정", 26f, sky))
 
-        addSettingButton(
-            "하루 초기화 시간: ${formatResetTime()}"
-        ) {
+        addSettingButton("접근성 서비스 관리") {
+            showAccessibilitySettings()
+        }
+
+        addSettingButton("링크 임시 허용 설정") {
+            showLinkSettings()
+        }
+
+        addSettingButton("하루 초기화 시간: ${formatResetTime()}") {
             showResetTimeSettings()
         }
 
@@ -700,10 +889,7 @@ class MainActivity : Activity() {
         action: () -> Unit
     ) {
         val button = makeButton(label)
-
-        button.setOnClickListener {
-            action()
-        }
+        button.setOnClickListener { action() }
 
         rootLayout.addView(
             button,
@@ -722,9 +908,7 @@ class MainActivity : Activity() {
             { _, hour, minute ->
                 resetHour = hour
                 resetMinute = minute
-
                 lastResetDate = getResetCycleDate()
-
                 saveSettings()
                 checkDailyReset()
                 showSettings()
@@ -744,21 +928,17 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("집중·휴식 시간 설정")
             .setItems(options) { _, which ->
-
-                showMinuteInput(
+                showNumberInput(
                     if (which == 0) "집중 시간(분)" else "휴식 시간(분)",
                     if (which == 0) focusMinutes else breakMinutes
                 ) { value ->
-
                     if (which == 0) {
                         focusMinutes = value
-
                         if (isFocus && !isRunning && !longRestActive) {
                             remainingTime = focusMinutes * 60_000L
                         }
                     } else {
                         breakMinutes = value
-
                         if (!isFocus && !isRunning && !longRestActive) {
                             remainingTime = breakMinutes * 60_000L
                         }
@@ -783,9 +963,8 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("긴 휴식 설정")
             .setItems(options) { _, which ->
-
                 when (which) {
-                    0 -> showMinuteInput(
+                    0 -> showNumberInput(
                         "긴 휴식 해금 기준(시간)",
                         longRestThresholdHours
                     ) { value ->
@@ -795,7 +974,7 @@ class MainActivity : Activity() {
                         showSettings()
                     }
 
-                    1 -> showMinuteInput(
+                    1 -> showNumberInput(
                         "긴 휴식 시간(분)",
                         longRestMinutes
                     ) { value ->
@@ -811,7 +990,7 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun showMinuteInput(
+    private fun showNumberInput(
         title: String,
         currentValue: Int,
         onSaved: (Int) -> Unit
@@ -828,7 +1007,6 @@ class MainActivity : Activity() {
             .setTitle(title)
             .setView(input)
             .setPositiveButton("저장") { _, _ ->
-
                 val value = input.text.toString().toIntOrNull()
 
                 if (value == null || value <= 0) {
@@ -845,6 +1023,8 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ---------------- 앱 선택 및 연결 ----------------
+
     private data class InstalledApp(
         val label: String,
         val packageName: String
@@ -860,13 +1040,8 @@ class MainActivity : Activity() {
         for (app in installed) {
             if (app.packageName == packageName) continue
 
-            val label = packageManager
-                .getApplicationLabel(app)
-                .toString()
-
-            apps.add(
-                InstalledApp(label, app.packageName)
-            )
+            val label = packageManager.getApplicationLabel(app).toString()
+            apps.add(InstalledApp(label, app.packageName))
         }
 
         return apps.sortedBy {
@@ -878,40 +1053,26 @@ class MainActivity : Activity() {
         val apps = getInstalledApps()
 
         if (apps.isEmpty()) {
-            Toast.makeText(
-                this,
-                "설치된 앱을 찾을 수 없어.",
-                Toast.LENGTH_SHORT
-            ).show()
+            Toast.makeText(this, "설치된 앱을 찾을 수 없어.", Toast.LENGTH_SHORT).show()
             return
         }
 
-        val labels = apps.map {
-            it.label
-        }.toTypedArray()
-
+        val labels = apps.map { it.label }.toTypedArray()
         val checked = BooleanArray(apps.size) {
             selectedApps.contains(apps[it].packageName)
         }
 
         AlertDialog.Builder(this)
             .setTitle("제한할 앱 선택")
-            .setMultiChoiceItems(
-                labels,
-                checked
-            ) { _, which, selected ->
-
-                val packageName = apps[which].packageName
+            .setMultiChoiceItems(labels, checked) { _, which, selected ->
+                val app = apps[which].packageName
 
                 if (selected) {
-                    selectedApps.add(packageName)
+                    selectedApps.add(app)
                 } else {
-                    selectedApps.remove(packageName)
-                    linkedApps.remove(packageName)
-
-                    prefs.edit()
-                        .remove("linked_$packageName")
-                        .apply()
+                    selectedApps.remove(app)
+                    linkedApps.remove(app)
+                    prefs.edit().remove("linked_$app").apply()
                 }
             }
             .setPositiveButton("저장") { _, _ ->
@@ -932,12 +1093,8 @@ class MainActivity : Activity() {
             return
         }
 
-        val apps = getInstalledApps().associateBy {
-            it.packageName
-        }
-
+        val apps = getInstalledApps().associateBy { it.packageName }
         val sources = selectedApps.toList()
-
         val labels = sources.map {
             apps[it]?.label ?: it
         }.toTypedArray()
@@ -953,11 +1110,7 @@ class MainActivity : Activity() {
 
     private fun showTargetAppSelection(source: String) {
         val apps = getInstalledApps()
-
-        val labels = apps.map {
-            it.label
-        }.toTypedArray()
-
+        val labels = apps.map { it.label }.toTypedArray()
         val currentTarget = linkedApps[source]
 
         val checkedIndex = apps.indexOfFirst {
@@ -966,11 +1119,7 @@ class MainActivity : Activity() {
 
         AlertDialog.Builder(this)
             .setTitle("연결 앱 선택")
-            .setSingleChoiceItems(
-                labels,
-                checkedIndex
-            ) { dialog, which ->
-
+            .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
                 linkedApps[source] = apps[which].packageName
                 saveSettings()
 
@@ -988,35 +1137,29 @@ class MainActivity : Activity() {
     }
 
     private fun showSavedLinks() {
-        val apps = getInstalledApps().associateBy {
-            it.packageName
-        }
+        val apps = getInstalledApps().associateBy { it.packageName }
 
         val lines = selectedApps.map { source ->
             val sourceName = apps[source]?.label ?: source
-            val target = linkedApps[source]
-            val targetName = apps[target]?.label ?: "연결 안 됨"
-
+            val targetName = apps[linkedApps[source]]?.label ?: "연결 안 됨"
             "$sourceName → $targetName"
         }
 
         AlertDialog.Builder(this)
             .setTitle("저장된 연결")
             .setMessage(
-                if (lines.isEmpty()) {
-                    "저장된 연결이 없어."
-                } else {
-                    lines.joinToString("\n\n")
-                }
+                if (lines.isEmpty()) "저장된 연결이 없어."
+                else lines.joinToString("\n\n")
             )
             .setPositiveButton("확인", null)
             .show()
     }
 
+    // ---------------- 모드 설정 ----------------
+
     private fun showModeSettings() {
         val savedModes = prefs.getStringSet(
-            "custom_modes",
-            emptySet()
+            "custom_modes", emptySet()
         ) ?: emptySet()
 
         val modes = mutableListOf(
@@ -1029,7 +1172,6 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("모드 설정")
             .setItems(modes.toTypedArray()) { _, which ->
-
                 when (which) {
                     0 -> {
                         currentMode = "기본 모드"
@@ -1042,17 +1184,9 @@ class MainActivity : Activity() {
 
                     else -> {
                         val name = modes[which]
-
                         currentMode = name
-                        focusMinutes = prefs.getInt(
-                            "mode_focus_$name",
-                            25
-                        )
-                        breakMinutes = prefs.getInt(
-                            "mode_break_$name",
-                            5
-                        )
-
+                        focusMinutes = prefs.getInt("mode_focus_$name", 25)
+                        breakMinutes = prefs.getInt("mode_break_$name", 5)
                         updateTimerForNewMode()
                     }
                 }
@@ -1094,7 +1228,6 @@ class MainActivity : Activity() {
             .setTitle("사용자 지정 모드 만들기")
             .setView(layout)
             .setPositiveButton("저장") { _, _ ->
-
                 val name = nameInput.text.toString().trim()
                 val focus = focusInput.text.toString().toIntOrNull()
                 val rest = breakInput.text.toString().toIntOrNull()
@@ -1113,8 +1246,7 @@ class MainActivity : Activity() {
                 }
 
                 val modes = prefs.getStringSet(
-                    "custom_modes",
-                    emptySet()
+                    "custom_modes", emptySet()
                 )?.toMutableSet() ?: mutableSetOf()
 
                 modes.add(name)
@@ -1128,7 +1260,6 @@ class MainActivity : Activity() {
                 currentMode = name
                 focusMinutes = focus
                 breakMinutes = rest
-
                 updateTimerForNewMode()
             }
             .setNegativeButton("취소", null)
@@ -1170,11 +1301,7 @@ class MainActivity : Activity() {
 
         AlertDialog.Builder(this)
             .setTitle("자동 연결 설정")
-            .setSingleChoiceItems(
-                options,
-                selected
-            ) { dialog, which ->
-
+            .setSingleChoiceItems(options, selected) { dialog, which ->
                 autoLinkMode = when (which) {
                     0 -> "always"
                     1 -> "focus"
