@@ -273,21 +273,17 @@ private var longRestMinutes = 30
             addText("휴식 중에는 제한 앱을 자유롭게 사용할 수 있어.")
         } else {
             addText("누적 집중: ${formatTime(focusTotalMs)}")
-            addText("짧은 휴식 보유: ${shortRestMs / 60000L}분")
+addText("짧은 휴식 보유: ${shortRestMs / 60000L}분")
 
-            addText(
-                if (longRestUnlocked) {
-                    "장시간 휴식 사용 가능"
-                } else {
-                    "장시간 휴식까지 ${
-                        formatTime
-                            (longRestUnlockHours * 60 * 60 * 1000L - focusTotalMs)
-    .coerceAtLeast(0L)
-                        )
-                    }"
-                }
-            )
-        }
+val unlockRemaining = (
+    longRestUnlockHours * 60 * 60 * 1000L - focusTotalMs
+).coerceAtLeast(0L)
+
+if (longRestUnlocked) {
+    addText("장시간 휴식 사용 가능")
+} else {
+    addText("장시간 휴식까지 ${formatTime(unlockRemaining)}")
+}
 
         addButton(
             if (isRunning) "일시정지" else "시작"
