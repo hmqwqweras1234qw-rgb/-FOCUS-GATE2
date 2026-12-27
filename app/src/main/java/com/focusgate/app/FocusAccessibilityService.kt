@@ -83,12 +83,10 @@ class FocusAccessibilityService : AccessibilityService() {
         if (!selectedApps.contains(openedPackage)) return
 
         // 연결 앱 확인
-        val linkedApps = prefs.getStringSet(
-            "linked_$openedPackage", emptySet()
-        ) ?: emptySet()
-
-        val targetPackage = linkedApps.firstOrNull() ?: return
-
+        val targetPackage = prefs.getString(
+    "linked_$openedPackage",
+    null
+) ?: return
         // 중복 실행 방지
         if (
             lastBlockedPackage == openedPackage &&
