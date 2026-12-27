@@ -511,7 +511,7 @@ class MainActivity : Activity() {
     private fun showHome() {
         rootLayout.removeAllViews()
 
-        val title = makeText("FOCUS GATE", 28f, sky)
+        val title = makeText("어딜감시", 28f, sky)
         title.gravity = Gravity.CENTER
         rootLayout.addView(title)
 
