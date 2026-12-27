@@ -280,9 +280,9 @@ private var longRestMinutes = 30
                     "장시간 휴식 사용 가능"
                 } else {
                     "장시간 휴식까지 ${
-                        formatTime(
-                            (5 * 60 * 60 * 1000L - focusTotalMs)
-                                .coerceAtLeast(0L)
+                        formatTime
+                            (longRestUnlockHours * 60 * 60 * 1000L - focusTotalMs)
+    .coerceAtLeast(0L)
                         )
                     }"
                 }
