@@ -38,7 +38,6 @@ class MainActivity : Activity() {
     private var isRest = false
 
     private var focusTotalMs = 0L
-    private var shortRestMs = 0L
     private var longRestUnlocked = false
 
     private var focusMinutes = 10
@@ -62,7 +61,6 @@ class MainActivity : Activity() {
     private val navy = Color.rgb(17, 25, 45)
     private val sky = Color.rgb(135, 206, 250)
     private val lightText = Color.rgb(240, 245, 255)
-    private val mutedText = Color.rgb(170, 185, 205)
 
     private val notificationChannel = "focus_gate_channel"
 
@@ -70,6 +68,63 @@ class MainActivity : Activity() {
         val name: String,
         val packageName: String
     )
+
+    // 설정 불러오기
+    private fun loadSettings() {
+        focusMinutes = prefs.getInt("focus_minutes", 10)
+        breakMinutes = prefs.getInt("break_minutes", 3)
+        longRestMinutes = prefs.getInt("long_rest_minutes", 30)
+        longRestUnlockHours = prefs.getInt("long_rest_unlock_hours", 3)
+
+        resetHour = prefs.getInt("reset_hour", 0).coerceIn(0, 23)
+        resetMinute = prefs.getInt("reset_minute", 0).coerceIn(0, 59)
+
+        currentMode = prefs.getString(
+            "current_mode",
+            "기본 모드"
+        ) ?: "기본 모드"
+
+        autoLinkMode = prefs.getString(
+            "auto_link_mode",
+            "always"
+        ) ?: "always"
+
+        sharedLinkOnlyEnabled = prefs.getBoolean(
+            "shared_link_only_enabled",
+            false
+        )
+
+        lastResetDate = prefs.getString(
+            "last_reset_date",
+            ""
+        ) ?: ""
+
+        selectedApps.clear()
+        selectedApps.addAll(
+            prefs.getStringSet("selected_apps", emptySet())
+                ?: emptySet()
+        )
+
+        customModes.clear()
+        customModes.addAll(
+            prefs.getStringSet("custom_modes", emptySet())
+                ?: emptySet()
+        )
+    }
+
+    // 연결 앱 불러오기
+    private fun loadLinkedApps() {
+        linkedApps.clear()
+
+        selectedApps.forEach { source ->
+            val targets = prefs.getStringSet(
+                "linked_$source",
+                emptySet()
+            ) ?: emptySet()
+
+            linkedApps[source] = targets.toMutableSet()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,7 +135,6 @@ class MainActivity : Activity() {
         loadLinkedApps()
 
         focusTotalMs = prefs.getLong("focus_total_ms", 0L)
-        shortRestMs = prefs.getLong("short_rest_ms", 0L)
         longRestUnlocked = prefs.getBoolean(
             "long_rest_unlocked",
             false
@@ -88,6 +142,7 @@ class MainActivity : Activity() {
 
         isRest = prefs.getBoolean("is_rest", false)
         isRunning = prefs.getBoolean("timer_running", false)
+
         remainingTime = prefs.getLong(
             "remaining_time",
             focusMinutes * 60_000L
@@ -245,10 +300,11 @@ class MainActivity : Activity() {
     private fun saveFocusData() {
         prefs.edit()
             .putLong("focus_total_ms", focusTotalMs)
-            .putLong("short_rest_ms", shortRestMs)
             .putBoolean("long_rest_unlocked", longRestUnlocked)
             .apply()
-    }    private fun createNotificationChannel() {
+    }
+
+    private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 notificationChannel,
@@ -504,6 +560,7 @@ class MainActivity : Activity() {
         }
     }
 
+    // 타이머 시작
     private fun startTimer() {
         if (isRunning) return
 
@@ -523,6 +580,7 @@ class MainActivity : Activity() {
         }
     }
 
+    // 집중 카운트다운
     private fun startFocusCountdown() {
         timer?.cancel()
 
@@ -531,15 +589,11 @@ class MainActivity : Activity() {
             return
         }
 
-        val startingTime = remainingTime
-
         timer = object : CountDownTimer(
-            startingTime,
+            remainingTime,
             1000L
         ) {
             override fun onTick(millisUntilFinished: Long) {
-                val elapsed = remainingTime - millisUntilFinished
-
                 remainingTime = millisUntilFinished
                 focusTotalMs += 1000L
 
@@ -564,6 +618,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    // 짧은 휴식 또는 장시간 휴식 시작
     private fun startRest(longRest: Boolean) {
         timer?.cancel()
         timer = null
@@ -587,6 +642,7 @@ class MainActivity : Activity() {
         startRestCountdown()
     }
 
+    // 휴식 카운트다운
     private fun startRestCountdown() {
         timer?.cancel()
 
@@ -611,6 +667,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    // 휴식 종료 후 집중 자동 시작
     private fun finishRest() {
         timer?.cancel()
         timer = null
@@ -631,6 +688,7 @@ class MainActivity : Activity() {
         startFocusCountdown()
     }
 
+    // 일시정지
     private fun pauseTimer() {
         timer?.cancel()
         timer = null
@@ -641,6 +699,7 @@ class MainActivity : Activity() {
         saveFocusData()
     }
 
+    // 장시간 휴식 해금 확인
     private fun checkLongRestUnlock() {
         val target =
             longRestUnlockHours * 60L * 60_000L
@@ -659,7 +718,10 @@ class MainActivity : Activity() {
 
             saveFocusData()
         }
-    }    private fun checkDailyReset() {
+    }
+
+    // 하루 기록 리셋
+    private fun checkDailyReset() {
         val now = Calendar.getInstance()
 
         val resetToday = Calendar.getInstance().apply {
@@ -682,15 +744,16 @@ class MainActivity : Activity() {
 
         if (lastResetDate.isEmpty()) {
             lastResetDate = targetDate
+
             prefs.edit()
                 .putString("last_reset_date", lastResetDate)
                 .apply()
+
             return
         }
 
         if (lastResetDate != targetDate) {
             focusTotalMs = 0L
-            shortRestMs = 0L
             longRestUnlocked = false
             lastResetDate = targetDate
 
@@ -702,6 +765,7 @@ class MainActivity : Activity() {
         }
     }
 
+    // 설정 저장
     private fun saveSettings() {
         prefs.edit()
             .putInt("focus_minutes", focusMinutes)
@@ -767,7 +831,7 @@ class MainActivity : Activity() {
         )
 
         addText(
-            "설정한 시간이 되면 오늘의 집중 기록, 짧은 휴식 누적량, 장시간 휴식 해제 상태가 초기화돼.",
+            "설정한 시간이 되면 오늘의 집중 기록과 장시간 휴식 해제 상태가 초기화돼.",
             14f
         )
 
@@ -853,7 +917,9 @@ class MainActivity : Activity() {
         addButton("뒤로") {
             showSettings()
         }
-    }    private fun getInstalledApps(): List<AppEntry> {
+    }
+
+    private fun getInstalledApps(): List<AppEntry> {
         val result = mutableListOf<AppEntry>()
 
         val packages = packageManager.getInstalledApplications(
@@ -1140,6 +1206,7 @@ class MainActivity : Activity() {
 
                     if (name.isNotEmpty()) {
                         customModes.add(name)
+
                         prefs.edit()
                             .putStringSet(
                                 "custom_modes",
@@ -1148,6 +1215,7 @@ class MainActivity : Activity() {
                             .apply()
 
                         currentMode = name
+                        saveSettings()
                     }
 
                     showModeSettings()
