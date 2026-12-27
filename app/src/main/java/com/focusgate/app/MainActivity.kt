@@ -1450,8 +1450,7 @@ private fun showLinkedAppSettings() {
             400
         )
     )
-
-    var displayedApps = selectedApps.toList()
+var displayedApps: List<InstalledApp> = emptyList()
 
     val adapter = ArrayAdapter(
         this,
