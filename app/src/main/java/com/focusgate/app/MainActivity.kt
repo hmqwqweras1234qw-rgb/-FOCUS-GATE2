@@ -863,9 +863,7 @@ class MainActivity : Activity() {
         for (app in packages) {
             val packageName = app.packageName
 
-            if (packageName == packageName ||
-                packageName != applicationContext.packageName
-            ) {
+            if (packageName != applicationContext.packageName) {
                 val launchIntent =
                     packageManager.getLaunchIntentForPackage(packageName)
 
