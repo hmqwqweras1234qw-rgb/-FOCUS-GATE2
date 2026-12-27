@@ -31,17 +31,49 @@ class FocusAccessibilityService : AccessibilityService() {
                 .apply()
         }
 
-        // 해당 앱의 링크 임시 허용 시간 확인
-        val allowedUntil = prefs.getLong(
+        // 앱별 링크 허용 시간 확인
+        val appAllowedUntil = prefs.getLong(
             "link_allowed_until_$openedPackage",
             0L
         )
 
-        if (now < allowedUntil) return
+        // 이전 버전 호환용 허용 정보도 확인
+        val legacyAllowedPackage = prefs.getString(
+            "link_allowed_package",
+            ""
+        ) ?: ""
 
-        if (allowedUntil > 0L && now >= allowedUntil) {
+        val legacyAllowedUntil = prefs.getLong(
+            "link_allowed_until",
+            0L
+        )
+
+        val isTemporarilyAllowed =
+            now < appAllowedUntil ||
+            (
+                legacyAllowedPackage == openedPackage &&
+                now < legacyAllowedUntil
+            )
+
+        if (isTemporarilyAllowed) {
+            return
+        }
+
+        // 만료된 허용 정보 정리
+        if (appAllowedUntil > 0L && now >= appAllowedUntil) {
             prefs.edit()
                 .remove("link_allowed_until_$openedPackage")
+                .apply()
+        }
+
+        if (
+            legacyAllowedPackage == openedPackage &&
+            legacyAllowedUntil > 0L &&
+            now >= legacyAllowedUntil
+        ) {
+            prefs.edit()
+                .remove("link_allowed_package")
+                .putLong("link_allowed_until", 0L)
                 .apply()
         }
 
@@ -69,7 +101,7 @@ class FocusAccessibilityService : AccessibilityService() {
 
         if (!selectedApps.contains(openedPackage)) return
 
-        // 연결 앱 확인: MainActivity와 같은 String 형식으로 읽음
+        // 연결 앱 확인
         val targetPackage = prefs.getString(
             "linked_$openedPackage",
             null
@@ -88,42 +120,45 @@ class FocusAccessibilityService : AccessibilityService() {
         lastBlockedPackage = openedPackage
         lastLaunchTime = now
 
-        // 집중 타이머 시작 상태 저장
+        // 타이머 상태 저장
+        val wasTimerRunning = prefs.getBoolean(
+            "timer_running",
+            false
+        )
+
         val editor = prefs.edit()
             .putBoolean("timer_running", true)
             .putBoolean("is_focus", true)
             .putBoolean("rest_active", false)
 
-        if (!prefs.getBoolean("timer_running", false)) {
+        if (!wasTimerRunning) {
             val focusMinutes = prefs.getInt("focus_minutes", 25)
             val remaining = prefs.getLong(
                 "remaining_time",
                 focusMinutes * 60_000L
             )
 
+            val timeToUse = if (remaining > 0L) {
+                remaining
+            } else {
+                focusMinutes * 60_000L
+            }
+
             editor
-                .putLong(
-                    "remaining_time",
-                    if (remaining > 0L) remaining
-                    else focusMinutes * 60_000L
-                )
-                .putLong(
-                    "timer_end_time",
-                    now + if (remaining > 0L) remaining
-                    else focusMinutes * 60_000L
-                )
+                .putLong("remaining_time", timeToUse)
+                .putLong("timer_end_time", now + timeToUse)
         }
 
         editor.apply()
 
-        // MainActivity에 연결 앱 전달
+        // 연결 앱 실행
         val launchIntent = Intent(
             this,
             MainActivity::class.java
         ).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_CLEAR_TASK
+                    Intent.FLAG_ACTIVITY_CLEAR_TASK
             )
             putExtra("launch_target", targetPackage)
         }
