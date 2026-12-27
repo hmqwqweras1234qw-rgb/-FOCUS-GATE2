@@ -1,4 +1,3 @@
-
 package com.focusgate.app
 
 import android.accessibilityservice.AccessibilityService
@@ -12,22 +11,15 @@ class FocusAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            return
-        }
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
 
         val openedPackage = event.packageName?.toString() ?: return
-
         if (openedPackage == packageName) return
 
         val prefs = getSharedPreferences("FOCUS_GATE", MODE_PRIVATE)
         val now = System.currentTimeMillis()
 
-        // 일반 휴식 중에는 제한하지 않음
-        if (prefs.getBoolean("rest_active", false)) return
-
-        // 긴 휴식 확인
+        // 긴 휴식 중에는 제한하지 않음
         if (prefs.getBoolean("long_rest_active", false)) {
             val endTime = prefs.getLong("long_rest_end_time", 0L)
 
@@ -39,30 +31,24 @@ class FocusAccessibilityService : AccessibilityService() {
                 .apply()
         }
 
-        // 링크를 통해 임시 허용된 앱 확인
-        val allowedPackage = prefs.getString(
-            "link_allowed_package", ""
-        ) ?: ""
-
+        // 해당 앱의 링크 임시 허용 시간 확인
         val allowedUntil = prefs.getLong(
-            "link_allowed_until", 0L
+            "link_allowed_until_$openedPackage",
+            0L
         )
 
-        if (allowedPackage == openedPackage && now < allowedUntil) {
-            return
-        }
+        if (now < allowedUntil) return
 
-        // 임시 허용 시간 만료
-        if (allowedPackage.isNotEmpty() && now >= allowedUntil) {
+        if (allowedUntil > 0L && now >= allowedUntil) {
             prefs.edit()
-                .remove("link_allowed_package")
-                .putLong("link_allowed_until", 0L)
+                .remove("link_allowed_until_$openedPackage")
                 .apply()
         }
 
-        // 자동 연결 설정
+        // 자동 연결 설정 확인
         val autoLinkMode = prefs.getString(
-            "auto_link_mode", "always"
+            "auto_link_mode",
+            "always"
         ) ?: "always"
 
         val isFocus = prefs.getBoolean("is_focus", true)
@@ -77,16 +63,20 @@ class FocusAccessibilityService : AccessibilityService() {
 
         // 제한 앱 확인
         val selectedApps = prefs.getStringSet(
-            "selected_apps", emptySet()
+            "selected_apps",
+            emptySet()
         ) ?: emptySet()
 
         if (!selectedApps.contains(openedPackage)) return
 
-        // 연결 앱 확인
+        // 연결 앱 확인: MainActivity와 같은 String 형식으로 읽음
         val targetPackage = prefs.getString(
-    "linked_$openedPackage",
-    null
-) ?: return
+            "linked_$openedPackage",
+            null
+        ) ?: return
+
+        if (targetPackage.isBlank()) return
+
         // 중복 실행 방지
         if (
             lastBlockedPackage == openedPackage &&
@@ -98,13 +88,35 @@ class FocusAccessibilityService : AccessibilityService() {
         lastBlockedPackage = openedPackage
         lastLaunchTime = now
 
-        prefs.edit()
+        // 집중 타이머 시작 상태 저장
+        val editor = prefs.edit()
             .putBoolean("timer_running", true)
             .putBoolean("is_focus", true)
-            .putBoolean("is_rest", false)
             .putBoolean("rest_active", false)
-            .apply()
 
+        if (!prefs.getBoolean("timer_running", false)) {
+            val focusMinutes = prefs.getInt("focus_minutes", 25)
+            val remaining = prefs.getLong(
+                "remaining_time",
+                focusMinutes * 60_000L
+            )
+
+            editor
+                .putLong(
+                    "remaining_time",
+                    if (remaining > 0L) remaining
+                    else focusMinutes * 60_000L
+                )
+                .putLong(
+                    "timer_end_time",
+                    now + if (remaining > 0L) remaining
+                    else focusMinutes * 60_000L
+                )
+        }
+
+        editor.apply()
+
+        // MainActivity에 연결 앱 전달
         val launchIntent = Intent(
             this,
             MainActivity::class.java
