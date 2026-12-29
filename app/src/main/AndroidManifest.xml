@@ -21,15 +21,24 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- 공유 메뉴에서 링크 받기 -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
 
+            <!-- 외부에서 전달된 웹 링크 받기 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+
         </activity>
 
-        <!-- 접근성 감시 서비스 -->
         <service
             android:name=".FocusAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
@@ -44,7 +53,6 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- 눈 모양 오버레이 서비스 -->
         <service
             android:name=".SpyOverlayService"
             android:exported="false" />
