@@ -3,11 +3,11 @@ package com.focusgate.app
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Toast
 
 class FocusAccessibilityService : AccessibilityService() {
 
@@ -18,6 +18,7 @@ class FocusAccessibilityService : AccessibilityService() {
     private var lastRedirectedToPackage = ""
 
     private val entryDelay = 5_000L
+    private val linkDetectionWindow = 15_000L
 
     private val urlRegex = Regex(
         """https?://[^\s<>"']+|www\.[^\s<>"']+""",
@@ -27,8 +28,7 @@ class FocusAccessibilityService : AccessibilityService() {
     private val showBlockRunnable = Runnable {
         if (
             pendingPackage.isNotBlank() &&
-            currentPackage == pendingPackage &&
-            !isTemporarilyAllowed(pendingPackage)
+            currentPackage == pendingPackage
         ) {
             showBlockScreen(pendingPackage)
         }
@@ -41,6 +41,29 @@ class FocusAccessibilityService : AccessibilityService() {
 
         if (openedPackage == packageName) return
 
+        val prefs = getSharedPreferences(
+            "FOCUS_GATE",
+            MODE_PRIVATE
+        )
+
+        val now = System.currentTimeMillis()
+
+        // 카카오톡 등에서 링크를 누른 기록 저장
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            val clickedUrl = findClickedUrl(event)
+
+            if (!clickedUrl.isNullOrBlank()) {
+                rememberLinkTarget(clickedUrl, now)
+            }
+
+            return
+        }
+
+        if (
+            event.eventType !=
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        ) return
+
         // 연결 앱으로 이동한 직후에는 다시 제한하지 않음
         if (openedPackage == lastRedirectedToPackage) {
             currentPackage = openedPackage
@@ -52,13 +75,6 @@ class FocusAccessibilityService : AccessibilityService() {
         if (openedPackage != currentPackage) {
             lastRedirectedToPackage = ""
         }
-
-        val prefs = getSharedPreferences(
-            "FOCUS_GATE",
-            MODE_PRIVATE
-        )
-
-        val now = System.currentTimeMillis()
 
         // 긴 휴식 확인
         if (prefs.getBoolean("long_rest_active", false)) {
@@ -85,15 +101,15 @@ class FocusAccessibilityService : AccessibilityService() {
             emptySet()
         ) ?: emptySet()
 
+        // 제한 앱이 아니면 기존 링크 세션을 종료
         if (!selectedApps.contains(openedPackage)) {
-            if (
-                event.eventType ==
-                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-            ) {
-                currentPackage = openedPackage
-                handler.removeCallbacks(showBlockRunnable)
-                hideBlockScreen()
+            if (currentPackage != openedPackage) {
+                clearLinkSession(prefs)
             }
+
+            currentPackage = openedPackage
+            handler.removeCallbacks(showBlockRunnable)
+            hideBlockScreen()
             return
         }
 
@@ -112,43 +128,60 @@ class FocusAccessibilityService : AccessibilityService() {
 
         if (!shouldActivate) {
             currentPackage = openedPackage
+            clearLinkSession(prefs)
             handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
             return
         }
-
-        // 링크 클릭 감지
-        if (
-            event.eventType ==
-            AccessibilityEvent.TYPE_VIEW_CLICKED
-        ) {
-            if (openedPackage != currentPackage) return
-
-            val clickedUrl = findClickedUrl(event)
-
-            if (clickedUrl != null) {
-                grantTemporaryAccess(openedPackage)
-            }
-
-            return
-        }
-
-        if (
-            event.eventType !=
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-        ) return
 
         currentPackage = openedPackage
 
-        // 임시 허용 중이면 제한하지 않음
-        if (isTemporarilyAllowed(openedPackage)) {
+        // 긴 휴식이 아닌 경우 집중 타이머 확인
+        startFocusTimer(prefs, now)
+
+        // 링크를 통해 진입한 경우에만 임시 허용
+        if (consumeLinkEntry(openedPackage, now, prefs)) {
             handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
             return
         }
 
-        // 집중 타이머 시작
-        startFocusTimer(prefs, now)
+        // 현재 링크 세션으로 사용 중인 앱인지 확인
+        val sessionPackage = prefs.getString(
+            "link_session_package",
+            ""
+        ) ?: ""
+
+        val sessionUntil = prefs.getLong(
+            "link_session_until",
+            0L
+        )
+
+        if (
+            sessionPackage == openedPackage &&
+            now < sessionUntil
+        ) {
+            handler.removeCallbacks(showBlockRunnable)
+            hideBlockScreen()
+            return
+        }
+
+        // 직접 실행한 경우 기존 임시 허용 기록 제거
+        prefs.edit()
+            .remove("link_allowed_until_$openedPackage")
+            .apply()
+
+        val legacyPackage = prefs.getString(
+            "link_allowed_package",
+            ""
+        ) ?: ""
+
+        if (legacyPackage == openedPackage) {
+            prefs.edit()
+                .remove("link_allowed_package")
+                .putLong("link_allowed_until", 0L)
+                .apply()
+        }
 
         // 연결 앱 확인
         val linkedPackage = prefs.getString(
@@ -156,7 +189,6 @@ class FocusAccessibilityService : AccessibilityService() {
             ""
         ) ?: ""
 
-        // 연결 앱이 설정되어 있으면 즉시 이동
         if (linkedPackage.isNotBlank()) {
             handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
@@ -180,13 +212,109 @@ class FocusAccessibilityService : AccessibilityService() {
         )
     }
 
+    private fun rememberLinkTarget(
+        url: String,
+        now: Long
+    ) {
+        val prefs = getSharedPreferences(
+            "FOCUS_GATE",
+            MODE_PRIVATE
+        )
+
+        val normalizedUrl = if (url.startsWith("www.")) {
+            "https://$url"
+        } else {
+            url
+        }
+
+        val intent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse(normalizedUrl)
+        )
+
+        val selectedApps = prefs.getStringSet(
+            "selected_apps",
+            emptySet()
+        ) ?: emptySet()
+
+        val targets = try {
+            packageManager.queryIntentActivities(
+                intent,
+                android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
+            )
+                .map {
+                    it.activityInfo.packageName
+                }
+                .filter {
+                    selectedApps.contains(it)
+                }
+                .toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+
+        if (targets.isEmpty()) return
+
+        prefs.edit()
+            .putStringSet("pending_link_packages", targets)
+            .putLong("pending_link_time", now)
+            .apply()
+    }
+
+    private fun consumeLinkEntry(
+        appPackage: String,
+        now: Long,
+        prefs: android.content.SharedPreferences
+    ): Boolean {
+
+        val pendingTime = prefs.getLong(
+            "pending_link_time",
+            0L
+        )
+
+        val targets = prefs.getStringSet(
+            "pending_link_packages",
+            emptySet()
+        ) ?: emptySet()
+
+        if (
+            now - pendingTime > linkDetectionWindow ||
+            !targets.contains(appPackage)
+        ) {
+            return false
+        }
+
+        val minutes = prefs.getInt(
+            "link_allowed_minutes",
+            5
+        ).coerceAtLeast(1)
+
+        val allowedUntil = now + minutes * 60_000L
+
+        prefs.edit()
+            .putString("link_session_package", appPackage)
+            .putLong("link_session_until", allowedUntil)
+            .remove("pending_link_packages")
+            .putLong("pending_link_time", 0L)
+            .apply()
+
+        return true
+    }
+
+    private fun clearLinkSession(
+        prefs: android.content.SharedPreferences
+    ) {
+        prefs.edit()
+            .remove("link_session_package")
+            .putLong("link_session_until", 0L)
+            .apply()
+    }
+
     private fun openLinkedApp(
         targetPackage: String
     ): Boolean {
 
-        if (targetPackage == packageName) {
-            return false
-        }
+        if (targetPackage == packageName) return false
 
         val launchIntent =
             packageManager.getLaunchIntentForPackage(targetPackage)
@@ -201,87 +329,13 @@ class FocusAccessibilityService : AccessibilityService() {
 
             startActivity(launchIntent)
             true
-
         } catch (e: Exception) {
             e.printStackTrace()
             false
         }
     }
 
-    private fun isTemporarilyAllowed(
-        appPackage: String
-    ): Boolean {
-
-        val prefs = getSharedPreferences(
-            "FOCUS_GATE",
-            MODE_PRIVATE
-        )
-
-        val now = System.currentTimeMillis()
-
-        val appAllowedUntil = prefs.getLong(
-            "link_allowed_until_$appPackage",
-            0L
-        )
-
-        val legacyPackage = prefs.getString(
-            "link_allowed_package",
-            ""
-        ) ?: ""
-
-        val legacyUntil = prefs.getLong(
-            "link_allowed_until",
-            0L
-        )
-
-        return now < appAllowedUntil ||
-            (
-                legacyPackage == appPackage &&
-                now < legacyUntil
-            )
-    }
-
-    private fun grantTemporaryAccess(
-        appPackage: String
-    ) {
-
-        val prefs = getSharedPreferences(
-            "FOCUS_GATE",
-            MODE_PRIVATE
-        )
-
-        val minutes = prefs.getInt(
-            "link_allowed_minutes",
-            5
-        ).coerceAtLeast(1)
-
-        val allowedUntil =
-            System.currentTimeMillis() +
-                minutes * 60_000L
-
-        prefs.edit()
-            .putLong(
-                "link_allowed_until_$appPackage",
-                allowedUntil
-            )
-            .putString(
-                "link_allowed_package",
-                appPackage
-            )
-            .putLong(
-                "link_allowed_until",
-                allowedUntil
-            )
-            .apply()
-
-        handler.removeCallbacks(showBlockRunnable)
-        hideBlockScreen()
-    }
-
-    private fun showBlockScreen(
-        appPackage: String
-    ) {
-
+    private fun showBlockScreen(appPackage: String) {
         val intent = Intent(
             this,
             SpyOverlayService::class.java
@@ -294,9 +348,7 @@ class FocusAccessibilityService : AccessibilityService() {
         }
 
         try {
-            if (
-                android.provider.Settings.canDrawOverlays(this)
-            ) {
+            if (android.provider.Settings.canDrawOverlays(this)) {
                 if (android.os.Build.VERSION.SDK_INT >= 26) {
                     startForegroundService(intent)
                 } else {
@@ -309,7 +361,6 @@ class FocusAccessibilityService : AccessibilityService() {
     }
 
     private fun hideBlockScreen() {
-
         val intent = Intent(
             this,
             SpyOverlayService::class.java
@@ -328,7 +379,6 @@ class FocusAccessibilityService : AccessibilityService() {
         prefs: android.content.SharedPreferences,
         now: Long
     ) {
-
         if (prefs.getBoolean("timer_running", false)) return
 
         val focusMinutes = prefs.getInt(
@@ -359,10 +409,11 @@ class FocusAccessibilityService : AccessibilityService() {
     private fun findClickedUrl(
         event: AccessibilityEvent
     ): String? {
-
         for (text in event.text) {
             val match = urlRegex.find(text.toString())
-            if (match != null) return match.value
+            if (match != null) {
+                return match.value.trimEnd('.', ',', ')', ']', '!', '?')
+            }
         }
 
         return try {
@@ -376,22 +427,20 @@ class FocusAccessibilityService : AccessibilityService() {
         node: AccessibilityNodeInfo?,
         depth: Int
     ): String? {
-
         if (node == null || depth > 5) return null
 
         val text = node.text?.toString()
-        val description =
-            node.contentDescription?.toString()
+        val description = node.contentDescription?.toString()
 
         text?.let {
             urlRegex.find(it)?.let { match ->
-                return match.value
+                return match.value.trimEnd('.', ',', ')', ']', '!', '?')
             }
         }
 
         description?.let {
             urlRegex.find(it)?.let { match ->
-                return match.value
+                return match.value.trimEnd('.', ',', ')', ']', '!', '?')
             }
         }
 
