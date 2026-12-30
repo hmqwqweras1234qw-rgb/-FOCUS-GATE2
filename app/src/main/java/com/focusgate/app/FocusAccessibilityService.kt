@@ -20,6 +20,8 @@ class FocusAccessibilityService : AccessibilityService() {
     private val entryDelay = 5_000L
     private val linkDetectionWindow = 15_000L
 
+    private val kakaoPackage = "com.kakao.talk"
+
     private val urlRegex = Regex(
         """https?://[^\s<>"']+|www\.[^\s<>"']+""",
         RegexOption.IGNORE_CASE
@@ -48,12 +50,11 @@ class FocusAccessibilityService : AccessibilityService() {
 
         val now = System.currentTimeMillis()
 
-        // 카카오톡 등에서 링크를 누른 기록 저장
+        // 카카오톡에서 클릭한 경우 링크 진입 대기 기록
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
-            val clickedUrl = findClickedUrl(event)
 
-            if (!clickedUrl.isNullOrBlank()) {
-                rememberLinkTarget(clickedUrl, now)
+            if (openedPackage == kakaoPackage) {
+                rememberKakaoClick(event, now, prefs)
             }
 
             return
@@ -101,7 +102,7 @@ class FocusAccessibilityService : AccessibilityService() {
             emptySet()
         ) ?: emptySet()
 
-        // 제한 앱이 아니면 기존 링크 세션을 종료
+        // 제한 앱이 아니면 링크 세션 종료
         if (!selectedApps.contains(openedPackage)) {
             if (currentPackage != openedPackage) {
                 clearLinkSession(prefs)
@@ -136,17 +137,16 @@ class FocusAccessibilityService : AccessibilityService() {
 
         currentPackage = openedPackage
 
-        // 긴 휴식이 아닌 경우 집중 타이머 확인
         startFocusTimer(prefs, now)
 
-        // 링크를 통해 진입한 경우에만 임시 허용
+        // 카카오톡 클릭 직후 진입한 앱이면 임시 허용
         if (consumeLinkEntry(openedPackage, now, prefs)) {
             handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
             return
         }
 
-        // 현재 링크 세션으로 사용 중인 앱인지 확인
+        // 이미 허용된 링크 세션인지 확인
         val sessionPackage = prefs.getString(
             "link_session_package",
             ""
@@ -202,7 +202,7 @@ class FocusAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 연결 앱이 없으면 기존 5초 대기 후 차단
+        // 연결 앱이 없으면 5초 대기 후 차단
         pendingPackage = openedPackage
 
         handler.removeCallbacks(showBlockRunnable)
@@ -212,48 +212,53 @@ class FocusAccessibilityService : AccessibilityService() {
         )
     }
 
-    private fun rememberLinkTarget(
-        url: String,
-        now: Long
+    private fun rememberKakaoClick(
+        event: AccessibilityEvent,
+        now: Long,
+        prefs: android.content.SharedPreferences
     ) {
-        val prefs = getSharedPreferences(
-            "FOCUS_GATE",
-            MODE_PRIVATE
-        )
-
-        val normalizedUrl = if (url.startsWith("www.")) {
-            "https://$url"
-        } else {
-            url
-        }
-
-        val intent = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse(normalizedUrl)
-        )
-
         val selectedApps = prefs.getStringSet(
             "selected_apps",
             emptySet()
         ) ?: emptySet()
 
-        val targets = try {
-            packageManager.queryIntentActivities(
-                intent,
-                android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
+        if (selectedApps.isEmpty()) return
+
+        // URL이 보이면 우선 해당 URL의 앱을 찾음
+        val clickedUrl = findClickedUrl(event)
+
+        var targets: Set<String> = emptySet()
+
+        if (!clickedUrl.isNullOrBlank()) {
+            val normalizedUrl = if (clickedUrl.startsWith("www.")) {
+                "https://$clickedUrl"
+            } else {
+                clickedUrl
+            }
+
+            val intent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse(normalizedUrl)
             )
-                .map {
-                    it.activityInfo.packageName
-                }
-                .filter {
-                    selectedApps.contains(it)
-                }
-                .toSet()
-        } catch (e: Exception) {
-            emptySet()
+
+            targets = try {
+                packageManager.queryIntentActivities(
+                    intent,
+                    android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
+                )
+                    .map { it.activityInfo.packageName }
+                    .filter { selectedApps.contains(it) }
+                    .toSet()
+            } catch (e: Exception) {
+                emptySet()
+            }
         }
 
-        if (targets.isEmpty()) return
+        // URL을 못 읽거나 앱 연결을 찾지 못하면
+        // 선택된 제한 앱 전체를 진입 후보로 사용
+        if (targets.isEmpty()) {
+            targets = selectedApps.toSet()
+        }
 
         prefs.edit()
             .putStringSet("pending_link_packages", targets)
@@ -278,7 +283,9 @@ class FocusAccessibilityService : AccessibilityService() {
         ) ?: emptySet()
 
         if (
+            pendingTime == 0L ||
             now - pendingTime > linkDetectionWindow ||
+            now < pendingTime ||
             !targets.contains(appPackage)
         ) {
             return false
