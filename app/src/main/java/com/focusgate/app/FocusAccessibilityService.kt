@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
 
 class FocusAccessibilityService : AccessibilityService() {
 
@@ -50,7 +51,7 @@ class FocusAccessibilityService : AccessibilityService() {
 
         val now = System.currentTimeMillis()
 
-        // 카카오톡에서 클릭한 경우 링크 진입 대기 기록
+        // 카카오톡 클릭 이벤트 진단 및 링크 기록
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
 
             if (openedPackage == kakaoPackage) {
@@ -139,14 +140,14 @@ class FocusAccessibilityService : AccessibilityService() {
 
         startFocusTimer(prefs, now)
 
-        // 카카오톡 클릭 직후 진입한 앱이면 임시 허용
+        // 링크를 통해 진입한 경우 임시 허용
         if (consumeLinkEntry(openedPackage, now, prefs)) {
             handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
             return
         }
 
-        // 이미 허용된 링크 세션인지 확인
+        // 기존 링크 세션 확인
         val sessionPackage = prefs.getString(
             "link_session_package",
             ""
@@ -217,15 +218,37 @@ class FocusAccessibilityService : AccessibilityService() {
         now: Long,
         prefs: android.content.SharedPreferences
     ) {
+        Toast.makeText(
+            this,
+            "카카오톡 클릭 감지됨",
+            Toast.LENGTH_SHORT
+        ).show()
+
         val selectedApps = prefs.getStringSet(
             "selected_apps",
             emptySet()
         ) ?: emptySet()
 
-        if (selectedApps.isEmpty()) return
+        if (selectedApps.isEmpty()) {
+            Toast.makeText(
+                this,
+                "선택된 제한 앱이 없음",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
 
-        // URL이 보이면 우선 해당 URL의 앱을 찾음
         val clickedUrl = findClickedUrl(event)
+
+        Toast.makeText(
+            this,
+            if (clickedUrl.isNullOrBlank()) {
+                "클릭 감지됨: URL 읽기 실패"
+            } else {
+                "URL 감지 성공"
+            },
+            Toast.LENGTH_SHORT
+        ).show()
 
         var targets: Set<String> = emptySet()
 
@@ -254,8 +277,6 @@ class FocusAccessibilityService : AccessibilityService() {
             }
         }
 
-        // URL을 못 읽거나 앱 연결을 찾지 못하면
-        // 선택된 제한 앱 전체를 진입 후보로 사용
         if (targets.isEmpty()) {
             targets = selectedApps.toSet()
         }
@@ -264,6 +285,12 @@ class FocusAccessibilityService : AccessibilityService() {
             .putStringSet("pending_link_packages", targets)
             .putLong("pending_link_time", now)
             .apply()
+
+        Toast.makeText(
+            this,
+            "링크 진입 대기 등록됨",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun consumeLinkEntry(
@@ -304,6 +331,12 @@ class FocusAccessibilityService : AccessibilityService() {
             .remove("pending_link_packages")
             .putLong("pending_link_time", 0L)
             .apply()
+
+        Toast.makeText(
+            this,
+            "링크 진입 허용됨",
+            Toast.LENGTH_SHORT
+        ).show()
 
         return true
     }
