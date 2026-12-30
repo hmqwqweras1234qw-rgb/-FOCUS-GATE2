@@ -1,3 +1,4 @@
+
 package com.focusgate.app
 
 import android.app.Service
@@ -11,6 +12,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -18,7 +20,7 @@ import android.widget.Toast
 class SpyOverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
-    private var overlayView: LinearLayout? = null
+    private var overlayView: FrameLayout? = null
     private var blockedPackage = ""
 
     private val handler = Handler(Looper.getMainLooper())
@@ -35,7 +37,8 @@ class SpyOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        windowManager =
+            getSystemService(WINDOW_SERVICE) as WindowManager
     }
 
     override fun onStartCommand(
@@ -90,11 +93,16 @@ class SpyOverlayService : Service() {
             ""
         ) ?: ""
 
+        // 화면 전체 배경
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(25, 27, 35))
+        }
+
+        // 화면 중앙에 배치할 내용
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(48, 48, 48, 48)
-            setBackgroundColor(Color.rgb(25, 27, 35))
         }
 
         val title = TextView(this).apply {
@@ -112,8 +120,21 @@ class SpyOverlayService : Service() {
             setPadding(0, 20, 0, 35)
         }
 
-        layout.addView(title)
-        layout.addView(description)
+        layout.addView(
+            title,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        layout.addView(
+            description,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
 
         if (linkedPackage.isNotBlank()) {
             val linkedButton = Button(this).apply {
@@ -139,6 +160,15 @@ class SpyOverlayService : Service() {
 
         layout.addView(allowButton)
 
+        // 내용 전체를 화면 정중앙에 배치
+        val centeredParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        )
+
+        root.addView(layout, centeredParams)
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -150,8 +180,8 @@ class SpyOverlayService : Service() {
         }
 
         try {
-            windowManager.addView(layout, params)
-            overlayView = layout
+            windowManager.addView(root, params)
+            overlayView = root
         } catch (e: Exception) {
             overlayView = null
             e.printStackTrace()
@@ -181,7 +211,12 @@ class SpyOverlayService : Service() {
         }
 
         try {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            launchIntent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+
             startActivity(launchIntent)
             hideBlockScreen()
         } catch (e: Exception) {
@@ -255,4 +290,3 @@ class SpyOverlayService : Service() {
         return null
     }
 }
-
