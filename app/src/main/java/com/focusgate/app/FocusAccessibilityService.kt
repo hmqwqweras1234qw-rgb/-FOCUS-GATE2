@@ -17,11 +17,10 @@ class FocusAccessibilityService : AccessibilityService() {
     private var currentPackage = ""
     private var pendingPackage = ""
     private var lastRedirectedToPackage = ""
+    private var lastDiagnosticToastTime = 0L
 
     private val entryDelay = 5_000L
     private val linkDetectionWindow = 15_000L
-
-    private val kakaoPackage = "com.kakao.talk"
 
     private val urlRegex = Regex(
         """https?://[^\s<>"']+|www\.[^\s<>"']+""",
@@ -51,13 +50,9 @@ class FocusAccessibilityService : AccessibilityService() {
 
         val now = System.currentTimeMillis()
 
-        // 카카오톡 클릭 이벤트 진단 및 링크 기록
+        // 모든 외부 앱의 클릭 이벤트 확인
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
-
-            if (openedPackage == kakaoPackage) {
-                rememberKakaoClick(event, now, prefs)
-            }
-
+            rememberAppClick(event, openedPackage, now, prefs)
             return
         }
 
@@ -213,72 +208,80 @@ class FocusAccessibilityService : AccessibilityService() {
         )
     }
 
-    private fun rememberKakaoClick(
+    // 모든 앱의 클릭 이벤트 진단
+    private fun rememberAppClick(
         event: AccessibilityEvent,
+        sourcePackage: String,
         now: Long,
         prefs: android.content.SharedPreferences
     ) {
-        Toast.makeText(
-            this,
-            "카카오톡 클릭 감지됨",
-            Toast.LENGTH_SHORT
-        ).show()
+        // 너무 잦은 토스트 방지
+        if (now - lastDiagnosticToastTime > 700L) {
+            lastDiagnosticToastTime = now
+
+            Toast.makeText(
+                this,
+                "클릭 이벤트 감지됨",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        val clickedUrl = findClickedUrl(event)
+
+        if (clickedUrl.isNullOrBlank()) {
+            if (now - lastDiagnosticToastTime <= 700L) {
+                Toast.makeText(
+                    this,
+                    "URL 정보 없음",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            return
+        }
 
         val selectedApps = prefs.getStringSet(
             "selected_apps",
             emptySet()
         ) ?: emptySet()
 
-        if (selectedApps.isEmpty()) {
-            Toast.makeText(
-                this,
-                "선택된 제한 앱이 없음",
-                Toast.LENGTH_SHORT
-            ).show()
-            return
+        if (selectedApps.isEmpty()) return
+
+        val normalizedUrl = if (clickedUrl.startsWith("www.")) {
+            "https://$clickedUrl"
+        } else {
+            clickedUrl
         }
 
-        val clickedUrl = findClickedUrl(event)
-
-        Toast.makeText(
-            this,
-            if (clickedUrl.isNullOrBlank()) {
-                "클릭 감지됨: URL 읽기 실패"
-            } else {
-                "URL 감지 성공"
-            },
-            Toast.LENGTH_SHORT
-        ).show()
-
-        var targets: Set<String> = emptySet()
-
-        if (!clickedUrl.isNullOrBlank()) {
-            val normalizedUrl = if (clickedUrl.startsWith("www.")) {
-                "https://$clickedUrl"
-            } else {
-                clickedUrl
-            }
-
-            val intent = Intent(
+        val intent = try {
+            Intent(
                 Intent.ACTION_VIEW,
                 Uri.parse(normalizedUrl)
             )
+        } catch (e: Exception) {
+            return
+        }
 
-            targets = try {
-                packageManager.queryIntentActivities(
-                    intent,
-                    android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
-                )
-                    .map { it.activityInfo.packageName }
-                    .filter { selectedApps.contains(it) }
-                    .toSet()
-            } catch (e: Exception) {
-                emptySet()
-            }
+        val targets = try {
+            packageManager.queryIntentActivities(
+                intent,
+                android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
+            )
+                .map { it.activityInfo.packageName }
+                .filter {
+                    selectedApps.contains(it)
+                }
+                .toSet()
+        } catch (e: Exception) {
+            emptySet()
         }
 
         if (targets.isEmpty()) {
-            targets = selectedApps.toSet()
+            Toast.makeText(
+                this,
+                "URL 감지 성공: 제한 앱 대상 없음",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
         }
 
         prefs.edit()
@@ -288,7 +291,7 @@ class FocusAccessibilityService : AccessibilityService() {
 
         Toast.makeText(
             this,
-            "링크 진입 대기 등록됨",
+            "URL 감지 성공: 링크 진입 대기 등록됨",
             Toast.LENGTH_SHORT
         ).show()
     }
