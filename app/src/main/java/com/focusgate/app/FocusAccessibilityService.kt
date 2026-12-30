@@ -3,12 +3,9 @@ package com.focusgate.app
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Toast
 
 class FocusAccessibilityService : AccessibilityService() {
 
@@ -17,15 +14,8 @@ class FocusAccessibilityService : AccessibilityService() {
     private var currentPackage = ""
     private var pendingPackage = ""
     private var lastRedirectedToPackage = ""
-    private var lastDiagnosticToastTime = 0L
 
     private val entryDelay = 5_000L
-    private val linkDetectionWindow = 15_000L
-
-    private val urlRegex = Regex(
-        """https?://[^\s<>"']+|www\.[^\s<>"']+""",
-        RegexOption.IGNORE_CASE
-    )
 
     private val showBlockRunnable = Runnable {
         if (
@@ -39,6 +29,11 @@ class FocusAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
 
+        if (
+            event.eventType !=
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        ) return
+
         val openedPackage = event.packageName?.toString() ?: return
 
         if (openedPackage == packageName) return
@@ -50,18 +45,7 @@ class FocusAccessibilityService : AccessibilityService() {
 
         val now = System.currentTimeMillis()
 
-        // 모든 외부 앱의 클릭 이벤트 확인
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
-            rememberAppClick(event, openedPackage, now, prefs)
-            return
-        }
-
-        if (
-            event.eventType !=
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-        ) return
-
-        // 연결 앱으로 이동한 직후에는 다시 제한하지 않음
+        // 연결 앱으로 이동한 직후에는 차단하지 않음
         if (openedPackage == lastRedirectedToPackage) {
             currentPackage = openedPackage
             handler.removeCallbacks(showBlockRunnable)
@@ -72,6 +56,8 @@ class FocusAccessibilityService : AccessibilityService() {
         if (openedPackage != currentPackage) {
             lastRedirectedToPackage = ""
         }
+
+        val previousPackage = currentPackage
 
         // 긴 휴식 확인
         if (prefs.getBoolean("long_rest_active", false)) {
@@ -98,9 +84,9 @@ class FocusAccessibilityService : AccessibilityService() {
             emptySet()
         ) ?: emptySet()
 
-        // 제한 앱이 아니면 링크 세션 종료
+        // 제한 앱이 아니면 기존 링크 세션 종료
         if (!selectedApps.contains(openedPackage)) {
-            if (currentPackage != openedPackage) {
+            if (previousPackage != openedPackage) {
                 clearLinkSession(prefs)
             }
 
@@ -135,14 +121,7 @@ class FocusAccessibilityService : AccessibilityService() {
 
         startFocusTimer(prefs, now)
 
-        // 링크를 통해 진입한 경우 임시 허용
-        if (consumeLinkEntry(openedPackage, now, prefs)) {
-            handler.removeCallbacks(showBlockRunnable)
-            hideBlockScreen()
-            return
-        }
-
-        // 기존 링크 세션 확인
+        // 기존 임시 허용 세션 확인
         val sessionPackage = prefs.getString(
             "link_session_package",
             ""
@@ -157,6 +136,29 @@ class FocusAccessibilityService : AccessibilityService() {
             sessionPackage == openedPackage &&
             now < sessionUntil
         ) {
+            handler.removeCallbacks(showBlockRunnable)
+            hideBlockScreen()
+            return
+        }
+
+        // 만료된 세션 제거
+        if (sessionPackage == openedPackage) {
+            clearLinkSession(prefs)
+        }
+
+        // 이전 화면이 다른 일반 앱이면 링크 진입으로 간주
+        val homePackage = getHomePackage()
+
+        val enteredFromExternalApp =
+            previousPackage.isNotBlank() &&
+            previousPackage != packageName &&
+            previousPackage != openedPackage &&
+            previousPackage != homePackage &&
+            !selectedApps.contains(previousPackage)
+
+        if (enteredFromExternalApp) {
+            allowLinkSession(openedPackage, now, prefs)
+
             handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
             return
@@ -198,7 +200,7 @@ class FocusAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 연결 앱이 없으면 5초 대기 후 차단
+        // 연결 앱이 없으면 5초 후 차단
         pendingPackage = openedPackage
 
         handler.removeCallbacks(showBlockRunnable)
@@ -208,119 +210,26 @@ class FocusAccessibilityService : AccessibilityService() {
         )
     }
 
-    // 모든 앱의 클릭 이벤트 진단
-    private fun rememberAppClick(
-        event: AccessibilityEvent,
-        sourcePackage: String,
-        now: Long,
-        prefs: android.content.SharedPreferences
-    ) {
-        // 너무 잦은 토스트 방지
-        if (now - lastDiagnosticToastTime > 700L) {
-            lastDiagnosticToastTime = now
-
-            Toast.makeText(
-                this,
-                "클릭 이벤트 감지됨",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-
-        val clickedUrl = findClickedUrl(event)
-
-        if (clickedUrl.isNullOrBlank()) {
-            if (now - lastDiagnosticToastTime <= 700L) {
-                Toast.makeText(
-                    this,
-                    "URL 정보 없음",
-                    Toast.LENGTH_SHORT
-                ).show()
+    private fun getHomePackage(): String {
+        return try {
+            val intent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
             }
-            return
-        }
 
-        val selectedApps = prefs.getStringSet(
-            "selected_apps",
-            emptySet()
-        ) ?: emptySet()
-
-        if (selectedApps.isEmpty()) return
-
-        val normalizedUrl = if (clickedUrl.startsWith("www.")) {
-            "https://$clickedUrl"
-        } else {
-            clickedUrl
-        }
-
-        val intent = try {
-            Intent(
-                Intent.ACTION_VIEW,
-                Uri.parse(normalizedUrl)
-            )
-        } catch (e: Exception) {
-            return
-        }
-
-        val targets = try {
-            packageManager.queryIntentActivities(
+            packageManager.resolveActivity(
                 intent,
                 android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
-            )
-                .map { it.activityInfo.packageName }
-                .filter {
-                    selectedApps.contains(it)
-                }
-                .toSet()
+            )?.activityInfo?.packageName ?: ""
         } catch (e: Exception) {
-            emptySet()
+            ""
         }
-
-        if (targets.isEmpty()) {
-            Toast.makeText(
-                this,
-                "URL 감지 성공: 제한 앱 대상 없음",
-                Toast.LENGTH_SHORT
-            ).show()
-            return
-        }
-
-        prefs.edit()
-            .putStringSet("pending_link_packages", targets)
-            .putLong("pending_link_time", now)
-            .apply()
-
-        Toast.makeText(
-            this,
-            "URL 감지 성공: 링크 진입 대기 등록됨",
-            Toast.LENGTH_SHORT
-        ).show()
     }
 
-    private fun consumeLinkEntry(
+    private fun allowLinkSession(
         appPackage: String,
         now: Long,
         prefs: android.content.SharedPreferences
-    ): Boolean {
-
-        val pendingTime = prefs.getLong(
-            "pending_link_time",
-            0L
-        )
-
-        val targets = prefs.getStringSet(
-            "pending_link_packages",
-            emptySet()
-        ) ?: emptySet()
-
-        if (
-            pendingTime == 0L ||
-            now - pendingTime > linkDetectionWindow ||
-            now < pendingTime ||
-            !targets.contains(appPackage)
-        ) {
-            return false
-        }
-
+    ) {
         val minutes = prefs.getInt(
             "link_allowed_minutes",
             5
@@ -331,17 +240,7 @@ class FocusAccessibilityService : AccessibilityService() {
         prefs.edit()
             .putString("link_session_package", appPackage)
             .putLong("link_session_until", allowedUntil)
-            .remove("pending_link_packages")
-            .putLong("pending_link_time", 0L)
             .apply()
-
-        Toast.makeText(
-            this,
-            "링크 진입 허용됨",
-            Toast.LENGTH_SHORT
-        ).show()
-
-        return true
     }
 
     private fun clearLinkSession(
@@ -356,7 +255,6 @@ class FocusAccessibilityService : AccessibilityService() {
     private fun openLinkedApp(
         targetPackage: String
     ): Boolean {
-
         if (targetPackage == packageName) return false
 
         val launchIntent =
@@ -447,56 +345,6 @@ class FocusAccessibilityService : AccessibilityService() {
             .putLong("remaining_time", timeToUse)
             .putLong("timer_end_time", now + timeToUse)
             .apply()
-    }
-
-    private fun findClickedUrl(
-        event: AccessibilityEvent
-    ): String? {
-        for (text in event.text) {
-            val match = urlRegex.find(text.toString())
-            if (match != null) {
-                return match.value.trimEnd('.', ',', ')', ']', '!', '?')
-            }
-        }
-
-        return try {
-            findUrlInNode(event.source, 0)
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    private fun findUrlInNode(
-        node: AccessibilityNodeInfo?,
-        depth: Int
-    ): String? {
-        if (node == null || depth > 5) return null
-
-        val text = node.text?.toString()
-        val description = node.contentDescription?.toString()
-
-        text?.let {
-            urlRegex.find(it)?.let { match ->
-                return match.value.trimEnd('.', ',', ')', ']', '!', '?')
-            }
-        }
-
-        description?.let {
-            urlRegex.find(it)?.let { match ->
-                return match.value.trimEnd('.', ',', ')', ']', '!', '?')
-            }
-        }
-
-        for (i in 0 until node.childCount) {
-            val result = findUrlInNode(
-                node.getChild(i),
-                depth + 1
-            )
-
-            if (result != null) return result
-        }
-
-        return null
     }
 
     override fun onInterrupt() {
