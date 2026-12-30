@@ -1,91 +1,3 @@
-Skip to content
-Install GitHub Mobile for Android
-GitHub Mobile for Android
-hmqwqweras1234qw-rgb
--FOCUS-GATE2
-Repository navigation
-Code
-Issues
-Pull requests
-Actions
-Projects
-Wiki
-Security and quality
-Insights
-Settings
-Build FOCUS GATE APK
-Update accessibility_service_config.xml #117
-All jobs
-Run details
-Annotations
-1 error and 2 warnings
-build
-failed 1 minute ago in 42s
-Search logs
-2s
-1s
-0s
-12s
-8s
-12s
-Run gradle --no-daemon assembleDebug
-To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.9/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
-Daemon will be stopped at the end of the build 
-> Task :app:preBuild UP-TO-DATE
-> Task :app:preDebugBuild UP-TO-DATE
-> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
-> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
-> Task :app:generateDebugResValues
-> Task :app:checkDebugAarMetadata
-> Task :app:mapDebugSourceSetPaths
-> Task :app:generateDebugResources
-> Task :app:packageDebugResources
-> Task :app:mergeDebugResources FAILED
-[Fatal Error] accessibility_service_config.xml:2:6: The processing instruction target matching "[xX][mM][lL]" is not allowed.
-
-
-> Task :app:parseDebugLocalResources FAILED
-FAILURE: Build completed with 2 failures.
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1798604763805.json
-
-1: Task failed with an exception.
------------
-* What went wrong:
-Execution failed for task ':app:mergeDebugResources'.
-> A failure occurred while executing com.android.build.gradle.internal.res.ResourceCompilerRunnable
-   > Resource compilation failed (Failed to compile resource file: /home/runner/work/-FOCUS-GATE2/-FOCUS-GATE2/app/src/main/res/xml/accessibility_service_config.xml: . Cause: javax.xml.stream.XMLStreamException: ParseError at [row,col]:[2,6]
-     Message: The processing instruction target matching "[xX][mM][lL]" is not allowed.). Check logs for more details.
-
-* Try:
-> Run with --stacktrace option to get the stack trace.
-> Run with --info or --debug option to get more log output.
-> Run with --scan to get full insights.
-> Get more help at https://help.gradle.org.
-==============================================================================
-
-2: Task failed with an exception.
------------
-* What went wrong:
-Execution failed for task ':app:parseDebugLocalResources'.
-> A failure occurred while executing com.android.build.gradle.internal.res.ParseLibraryResourcesTask$ParseResourcesRunnable
-   > Failed to parse XML file '/home/runner/work/-FOCUS-GATE2/-FOCUS-GATE2/app/build/intermediates/packaged_res/debug/packageDebugResources/xml/accessibility_service_config.xml'
-
-* Try:
-> Run with --stacktrace option to get the stack trace.
-> Run with --info or --debug option to get more log output.
-> Run with --scan to get full insights.
-7 actionable tasks: 7 executed
-> Get more help at https://help.gradle.org.
-==============================================================================
-
-BUILD FAILED in 12s
-Error: Process completed with exit code 1.
-0s
-3s
-0s
-0s
-0s
-
 package com.focusgate.app
 
 import android.app.Service
@@ -123,8 +35,7 @@ class SpyOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        windowManager =
-            getSystemService(WINDOW_SERVICE) as WindowManager
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
     }
 
     override fun onStartCommand(
@@ -201,7 +112,9 @@ class SpyOverlayService : Service() {
             setPadding(0, 20, 0, 35)
         }
 
-        // 연결 앱으로 이동
+        layout.addView(title)
+        layout.addView(description)
+
         if (linkedPackage.isNotBlank()) {
             val linkedButton = Button(this).apply {
                 text = "연결 앱으로 이동"
@@ -222,13 +135,6 @@ class SpyOverlayService : Service() {
             setOnClickListener {
                 allowTemporarily()
             }
-        }
-
-        layout.addView(title)
-        layout.addView(description)
-
-        if (linkedPackage.isNotBlank()) {
-            // 연결 앱 버튼은 위쪽에 표시
         }
 
         layout.addView(allowButton)
@@ -274,11 +180,10 @@ class SpyOverlayService : Service() {
             return
         }
 
-        hideBlockScreen()
-
         try {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(launchIntent)
+            hideBlockScreen()
         } catch (e: Exception) {
             Toast.makeText(
                 this,
@@ -301,8 +206,7 @@ class SpyOverlayService : Service() {
         ).coerceAtLeast(1)
 
         val allowedUntil =
-            System.currentTimeMillis() +
-                minutes * 60_000L
+            System.currentTimeMillis() + minutes * 60_000L
 
         prefs.edit()
             .putLong(
@@ -347,5 +251,8 @@ class SpyOverlayService : Service() {
         super.onDestroy()
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onBind(intent: Intent?): IBinder? {
+        return null
+    }
 }
+
