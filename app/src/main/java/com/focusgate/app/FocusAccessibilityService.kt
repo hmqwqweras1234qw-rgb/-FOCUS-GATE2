@@ -1,3 +1,4 @@
+
 package com.focusgate.app
 
 import android.accessibilityservice.AccessibilityService
@@ -6,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
 
 class FocusAccessibilityService : AccessibilityService() {
 
@@ -13,6 +15,7 @@ class FocusAccessibilityService : AccessibilityService() {
 
     private var currentPackage = ""
     private var pendingPackage = ""
+    private var lastRedirectedToPackage = ""
 
     private val entryDelay = 5_000L
 
@@ -22,7 +25,8 @@ class FocusAccessibilityService : AccessibilityService() {
     )
 
     private val showBlockRunnable = Runnable {
-        if (pendingPackage.isNotBlank() &&
+        if (
+            pendingPackage.isNotBlank() &&
             currentPackage == pendingPackage &&
             !isTemporarilyAllowed(pendingPackage)
         ) {
@@ -37,6 +41,18 @@ class FocusAccessibilityService : AccessibilityService() {
 
         if (openedPackage == packageName) return
 
+        // 연결 앱으로 이동한 직후에는 다시 제한하지 않음
+        if (openedPackage == lastRedirectedToPackage) {
+            currentPackage = openedPackage
+            handler.removeCallbacks(showBlockRunnable)
+            hideBlockScreen()
+            return
+        }
+
+        if (openedPackage != currentPackage) {
+            lastRedirectedToPackage = ""
+        }
+
         val prefs = getSharedPreferences(
             "FOCUS_GATE",
             MODE_PRIVATE
@@ -46,9 +62,14 @@ class FocusAccessibilityService : AccessibilityService() {
 
         // 긴 휴식 확인
         if (prefs.getBoolean("long_rest_active", false)) {
-            val endTime = prefs.getLong("long_rest_end_time", 0L)
+            val endTime = prefs.getLong(
+                "long_rest_end_time",
+                0L
+            )
 
             if (now < endTime) {
+                currentPackage = openedPackage
+                handler.removeCallbacks(showBlockRunnable)
                 hideBlockScreen()
                 return
             }
@@ -65,7 +86,8 @@ class FocusAccessibilityService : AccessibilityService() {
         ) ?: emptySet()
 
         if (!selectedApps.contains(openedPackage)) {
-            if (event.eventType ==
+            if (
+                event.eventType ==
                 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
             ) {
                 currentPackage = openedPackage
@@ -89,12 +111,15 @@ class FocusAccessibilityService : AccessibilityService() {
         }
 
         if (!shouldActivate) {
+            currentPackage = openedPackage
+            handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
             return
         }
 
         // 링크 클릭 감지
-        if (event.eventType ==
+        if (
+            event.eventType ==
             AccessibilityEvent.TYPE_VIEW_CLICKED
         ) {
             if (openedPackage != currentPackage) return
@@ -108,23 +133,44 @@ class FocusAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (event.eventType !=
+        if (
+            event.eventType !=
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         ) return
 
         currentPackage = openedPackage
 
-        // 이미 허용된 앱이면 차단하지 않음
+        // 임시 허용 중이면 제한하지 않음
         if (isTemporarilyAllowed(openedPackage)) {
             handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
             return
         }
 
-        // 타이머 시작
+        // 집중 타이머 시작
         startFocusTimer(prefs, now)
 
-        // 앱 진입 직후 5초간 링크 클릭 기회 제공
+        // 연결 앱 확인
+        val linkedPackage = prefs.getString(
+            "linked_$openedPackage",
+            ""
+        ) ?: ""
+
+        // 연결 앱이 설정되어 있으면 즉시 이동
+        if (linkedPackage.isNotBlank()) {
+            handler.removeCallbacks(showBlockRunnable)
+            hideBlockScreen()
+
+            if (openLinkedApp(linkedPackage)) {
+                lastRedirectedToPackage = linkedPackage
+            } else {
+                showBlockScreen(openedPackage)
+            }
+
+            return
+        }
+
+        // 연결 앱이 없으면 기존 5초 대기 후 차단
         pendingPackage = openedPackage
 
         handler.removeCallbacks(showBlockRunnable)
@@ -134,9 +180,38 @@ class FocusAccessibilityService : AccessibilityService() {
         )
     }
 
+    private fun openLinkedApp(
+        targetPackage: String
+    ): Boolean {
+
+        if (targetPackage == packageName) {
+            return false
+        }
+
+        val launchIntent =
+            packageManager.getLaunchIntentForPackage(targetPackage)
+                ?: return false
+
+        return try {
+            launchIntent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+
+            startActivity(launchIntent)
+            true
+
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
     private fun isTemporarilyAllowed(
         appPackage: String
     ): Boolean {
+
         val prefs = getSharedPreferences(
             "FOCUS_GATE",
             MODE_PRIVATE
@@ -160,10 +235,16 @@ class FocusAccessibilityService : AccessibilityService() {
         )
 
         return now < appAllowedUntil ||
-            (legacyPackage == appPackage && now < legacyUntil)
+            (
+                legacyPackage == appPackage &&
+                now < legacyUntil
+            )
     }
 
-    private fun grantTemporaryAccess(appPackage: String) {
+    private fun grantTemporaryAccess(
+        appPackage: String
+    ) {
+
         val prefs = getSharedPreferences(
             "FOCUS_GATE",
             MODE_PRIVATE
@@ -197,7 +278,10 @@ class FocusAccessibilityService : AccessibilityService() {
         hideBlockScreen()
     }
 
-    private fun showBlockScreen(appPackage: String) {
+    private fun showBlockScreen(
+        appPackage: String
+    ) {
+
         val intent = Intent(
             this,
             SpyOverlayService::class.java
@@ -210,7 +294,9 @@ class FocusAccessibilityService : AccessibilityService() {
         }
 
         try {
-            if (android.provider.Settings.canDrawOverlays(this)) {
+            if (
+                android.provider.Settings.canDrawOverlays(this)
+            ) {
                 if (android.os.Build.VERSION.SDK_INT >= 26) {
                     startForegroundService(intent)
                 } else {
@@ -223,6 +309,7 @@ class FocusAccessibilityService : AccessibilityService() {
     }
 
     private fun hideBlockScreen() {
+
         val intent = Intent(
             this,
             SpyOverlayService::class.java
@@ -241,9 +328,13 @@ class FocusAccessibilityService : AccessibilityService() {
         prefs: android.content.SharedPreferences,
         now: Long
     ) {
+
         if (prefs.getBoolean("timer_running", false)) return
 
-        val focusMinutes = prefs.getInt("focus_minutes", 25)
+        val focusMinutes = prefs.getInt(
+            "focus_minutes",
+            25
+        )
 
         val remaining = prefs.getLong(
             "remaining_time",
@@ -289,7 +380,8 @@ class FocusAccessibilityService : AccessibilityService() {
         if (node == null || depth > 5) return null
 
         val text = node.text?.toString()
-        val description = node.contentDescription?.toString()
+        val description =
+            node.contentDescription?.toString()
 
         text?.let {
             urlRegex.find(it)?.let { match ->
