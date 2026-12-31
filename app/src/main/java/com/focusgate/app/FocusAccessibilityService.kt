@@ -1,4 +1,3 @@
-
 package com.focusgate.app
 
 import android.accessibilityservice.AccessibilityService
@@ -13,9 +12,15 @@ class FocusAccessibilityService : AccessibilityService() {
 
     private var currentPackage = ""
     private var pendingPackage = ""
-    private var lastRedirectedToPackage = ""
+
+    private var redirectTarget = ""
+    private var redirectUntil = 0L
+
+    private var lastRedirectSource = ""
+    private var lastRedirectTime = 0L
 
     private val entryDelay = 5_000L
+    private val redirectGuardTime = 8_000L
 
     private val showBlockRunnable = Runnable {
         if (
@@ -36,7 +41,7 @@ class FocusAccessibilityService : AccessibilityService() {
 
         val openedPackage = event.packageName?.toString() ?: return
 
-        if (openedPackage == packageName) return
+        if (openedPackage.isBlank() || openedPackage == packageName) return
 
         val prefs = getSharedPreferences(
             "FOCUS_GATE",
@@ -45,19 +50,32 @@ class FocusAccessibilityService : AccessibilityService() {
 
         val now = System.currentTimeMillis()
 
-        // 연결 앱으로 이동한 직후에는 차단하지 않음
-        if (openedPackage == lastRedirectedToPackage) {
+        // 연결 앱으로 이동한 직후 발생하는 중복 이벤트 무시
+        if (
+            openedPackage == redirectTarget &&
+            now < redirectUntil
+        ) {
             currentPackage = openedPackage
+            pendingPackage = ""
             handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
             return
         }
 
-        if (openedPackage != currentPackage) {
-            lastRedirectedToPackage = ""
+        // 같은 제한 앱의 중복 이벤트로 연결 앱이 반복 실행되지 않게 함
+        if (
+            openedPackage == lastRedirectSource &&
+            now - lastRedirectTime < 3_000L
+        ) {
+            return
         }
 
         val previousPackage = currentPackage
+
+        if (openedPackage != currentPackage) {
+            pendingPackage = ""
+            handler.removeCallbacks(showBlockRunnable)
+        }
 
         // 긴 휴식 확인
         if (prefs.getBoolean("long_rest_active", false)) {
@@ -68,7 +86,6 @@ class FocusAccessibilityService : AccessibilityService() {
 
             if (now < endTime) {
                 currentPackage = openedPackage
-                handler.removeCallbacks(showBlockRunnable)
                 hideBlockScreen()
                 return
             }
@@ -84,13 +101,14 @@ class FocusAccessibilityService : AccessibilityService() {
             emptySet()
         ) ?: emptySet()
 
-        // 제한 앱이 아니면 기존 링크 세션 종료
+        // 제한 앱이 아니면 임시 링크 세션 종료
         if (!selectedApps.contains(openedPackage)) {
             if (previousPackage != openedPackage) {
                 clearLinkSession(prefs)
             }
 
             currentPackage = openedPackage
+            pendingPackage = ""
             handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
             return
@@ -111,6 +129,7 @@ class FocusAccessibilityService : AccessibilityService() {
 
         if (!shouldActivate) {
             currentPackage = openedPackage
+            pendingPackage = ""
             clearLinkSession(prefs)
             handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
@@ -119,9 +138,10 @@ class FocusAccessibilityService : AccessibilityService() {
 
         currentPackage = openedPackage
 
+        // 연결 앱을 실행할 때 타이머가 없으면 집중 타이머 시작
         startFocusTimer(prefs, now)
 
-        // 기존 임시 허용 세션 확인
+        // 이미 허용된 임시 링크 세션인지 확인
         val sessionPackage = prefs.getString(
             "link_session_package",
             ""
@@ -136,29 +156,30 @@ class FocusAccessibilityService : AccessibilityService() {
             sessionPackage == openedPackage &&
             now < sessionUntil
         ) {
+            pendingPackage = ""
             handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
             return
         }
 
-        // 만료된 세션 제거
         if (sessionPackage == openedPackage) {
             clearLinkSession(prefs)
         }
 
-        // 이전 화면이 다른 일반 앱이면 링크 진입으로 간주
+        // 다른 일반 앱에서 링크를 통해 들어온 경우 임시 허용
         val homePackage = getHomePackage()
 
         val enteredFromExternalApp =
             previousPackage.isNotBlank() &&
-            previousPackage != packageName &&
-            previousPackage != openedPackage &&
-            previousPackage != homePackage &&
-            !selectedApps.contains(previousPackage)
+                previousPackage != packageName &&
+                previousPackage != openedPackage &&
+                previousPackage != homePackage &&
+                !selectedApps.contains(previousPackage)
 
         if (enteredFromExternalApp) {
             allowLinkSession(openedPackage, now, prefs)
 
+            pendingPackage = ""
             handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
             return
@@ -188,11 +209,16 @@ class FocusAccessibilityService : AccessibilityService() {
         ) ?: ""
 
         if (linkedPackage.isNotBlank()) {
+            pendingPackage = ""
             handler.removeCallbacks(showBlockRunnable)
             hideBlockScreen()
 
             if (openLinkedApp(linkedPackage)) {
-                lastRedirectedToPackage = linkedPackage
+                redirectTarget = linkedPackage
+                redirectUntil = now + redirectGuardTime
+
+                lastRedirectSource = openedPackage
+                lastRedirectTime = now
             } else {
                 showBlockScreen(openedPackage)
             }
@@ -252,9 +278,7 @@ class FocusAccessibilityService : AccessibilityService() {
             .apply()
     }
 
-    private fun openLinkedApp(
-        targetPackage: String
-    ): Boolean {
+    private fun openLinkedApp(targetPackage: String): Boolean {
         if (targetPackage == packageName) return false
 
         val launchIntent =
@@ -325,7 +349,7 @@ class FocusAccessibilityService : AccessibilityService() {
         val focusMinutes = prefs.getInt(
             "focus_minutes",
             25
-        )
+        ).coerceAtLeast(1)
 
         val remaining = prefs.getLong(
             "remaining_time",
